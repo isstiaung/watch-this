@@ -55,20 +55,10 @@ function ownDesign() {
   try { return JSON.parse(sessionStorage.getItem("design")); } catch { return null; }
 }
 async function remembered() {
-  let file = await (await get("/api/state")).json();
-  if (file?.damaged) [damaged, file] = [file.damaged, null];
-  // The first version kept them in the browser: bring those over once.
-  try {
-    const old = JSON.parse(localStorage.getItem("watch-face-builder"));
-    if (!old?.design) return file;
-    const set = Object.fromEntries(Object.entries(old.faces ?? {}).filter(([name]) => !file?.saved?.[name]));
-    const merged = { watch: old.watch, design: old.design, ...file, saved: { ...set, ...file?.saved } };
-    const answer = await post("/api/state", { ...merged, set, remove: [] });
-    if (answer.ok) localStorage.removeItem("watch-face-builder");
-    return merged;
-  } catch {
-    return file;
-  }
+  const file = await (await get("/api/state")).json();
+  if (!file?.damaged) return file;
+  damaged = file.damaged;
+  return null;
 }
 function saveSoon() {
   clearTimeout(timer);
