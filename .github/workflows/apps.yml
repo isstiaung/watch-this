@@ -7,9 +7,14 @@ on:
     paths: ["builder/**", "tools/font-src/**", ".github/workflows/apps.yml"]
 permissions:
   contents: read
+concurrency: # a newer push to a pull request replaces the run before it
+  group: apps-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+env:
+  PYTHONDONTWRITEBYTECODE: 1 # the tests borrow the app's own Python, and must not leave files in it
 jobs:
   mac:
-    runs-on: macos-26
+    runs-on: macos-26-intel # it builds for Apple silicon all the same; GitHub is often short of those
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -18,7 +23,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - run: python -m pip install -r tools/requirements.txt
+      - run: python -m pip install --only-binary=:all: "$(grep -i '^pillow==' tools/requirements.txt)" # the logo; cryptography has no Intel build
       - run: PYTHON=python builder/app/build.sh out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -68,7 +73,7 @@ jobs:
           "$inside/python/bin/python3.14" builder/app/opens.py "/Applications/Watch This.app/Contents/MacOS/builder" "$inside"
           codesign --verify --deep --strict "/Applications/Watch This.app"
       - name: The setup tests, with its own Python
-        run: '"/Applications/Watch This.app/Contents/Resources/python/bin/python3.14" -E -s builder/tests/test_setup.py'
+        run: '"/Applications/Watch This.app/Contents/Resources/python/bin/python3.14" builder/tests/test_setup.py'
   opens-windows:
     needs: windows
     runs-on: windows-latest
@@ -95,10 +100,10 @@ jobs:
           $app = "$env:LOCALAPPDATA\Programs\Watch This"
           & "$app\python\python.exe" builder/app/opens.py "$app\Watch This.exe" $app
       - name: The setup tests, with its own Python
-        run: '& "$env:LOCALAPPDATA\Programs\Watch This\python\python.exe" -E -s builder/tests/test_setup.py'
+        run: '& "$env:LOCALAPPDATA\Programs\Watch This\python\python.exe" builder/tests/test_setup.py'
       - name: Remove it
         run: |
           $app = "$env:LOCALAPPDATA\Programs\Watch This"
           Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
           for ($i = 0; (Test-Path $app) -and $i -lt 20; $i++) { Start-Sleep 1 }
-          if (Test-Path $app) { Get-ChildItem -Recurse $app | Select-Object -First 20 FullName; throw 'something was left behind' }
+          if (Test-Path $app) { throw "left behind: $((Get-ChildItem -Recurse $app | Select-Object -First 20).FullName)" }

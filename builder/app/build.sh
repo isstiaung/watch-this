@@ -7,7 +7,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 builder="$(dirname "$here")"
 project="$(dirname "$builder")"
 python="${PYTHON:-$project/tools/.venv/bin/python}"
-"$python" -c "import PIL, cryptography" || { echo "Run: $project/tools/.venv/bin/pip install -r $project/tools/requirements.txt" >&2; exit 1; }
+"$python" -c "import PIL" || { echo "Run: $project/tools/.venv/bin/pip install -r $project/tools/requirements.txt" >&2; exit 1; }
 
 name="$(cat "$builder/NAME")"
 work="$(mktemp -d)"
@@ -18,14 +18,16 @@ if [ $# -gt 0 ]; then
   mkdir -p "$1"
   out="$(cd "$1" && pwd)"
   id=me.isstiaung.watch-this
+  cpu=arm64  # even when this is an Intel Mac
   "$python" "$here/bundle.py" mac "$new/Contents/Resources"
 else
   id=local.watch-face-builder
+  cpu="$(uname -m)"
   mkdir "$new/Contents/Resources"
   "$python" "$here/make_logo.py"
   cp "$here/icon.icns" "$new/Contents/Resources/"
 fi
-swiftc -O -target "$(uname -m)-apple-macos14.0" "$here/main.swift" -o "$new/Contents/MacOS/builder"
+swiftc -O -target "$cpu-apple-macos14.0" "$here/main.swift" -o "$new/Contents/MacOS/builder"
 "$python" - "$new/Contents/Info.plist" "$builder" "$python" "$name" "$id" "$(cat "$builder/VERSION")" <<'PY'
 import plistlib, sys
 target, builder, python, name, id, version = sys.argv[1:]
