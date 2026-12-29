@@ -17,11 +17,14 @@ builder/app/build.sh                             # build the Mac app
 | `catalog.py` | Everything there is to choose from: data, layouts, colours, effects, wake-ups, presets, watches. Start here to add one. |
 | `export.py` | Checks a design, generates its Monkey C, compiles it. |
 | `engine/source/` | The Monkey C every face shares. Only the parts a face uses are copied in. |
+| `toolkit.py` | Finds and tests Java, Garmin's SDK, the watch files and the signing key. The only place that knows where they live on each system. |
 | `server.py` | Serves the page and the catalog, exports, drives the simulator, keeps saved designs. |
 | `web/state.js` | All page state and every change to it. No DOM. |
 | `web/geometry.js` | Where things sit, overlaps, snapping. No DOM. |
 | `web/preview.js` | Draws a face on a canvas, the way the engine does. |
 | `web/app.js` | Turns state into the page. |
+| `web/setup.*` | The setup screen, at `/setup`. It opens by itself while something is missing. |
+| `web/api.js` | Sends requests that change or run something. |
 | `app/` | The Mac app and the logo. |
 | `NAME` | The product's name. Change it here, then run `app/build.sh`. |
 
@@ -47,4 +50,7 @@ read and drive the page without clicking.
 - `?data=worst`, `empty`, `one` and `many` show awkward cases. They are never saved.
 - Old saved designs must keep loading: extend `upgrade()` in both `catalog.py` and `state.js`.
 - The server listens on this computer only. Garmin's licence does not allow hosting its compiler for others.
-- `developer_key.der` signs every face. Never publish it.
+- Every request that changes or runs something is a POST through `web/api.js`, which adds a token other websites can't read. A GET must never do either.
+- Run programs through `toolkit.run()` or with a list of arguments. Never use a shell.
+- `developer_key.der` signs every face. Never publish it, log it or send it to the page, and never write over one.
+- Designs, chosen paths and the key live in the folder `toolkit.data_dir()` names. Set `WATCH_THIS_HOME` to use another one while testing.

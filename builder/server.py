@@ -9,13 +9,14 @@ hosted on a server, so do not expose this to a network.
 """
 import argparse
 import errno
+import functools
 import hashlib
 import io
 import json
 import os
+import secrets
 import socket
 import subprocess
-import tempfile
 import sys
 import threading
 import time
@@ -26,21 +27,24 @@ from pathlib import Path
 
 import catalog
 import export
+import toolkit
 from app.make_logo import icon
 
 WEB = Path(__file__).resolve().parent / "web"
+PAGES = {"/": WEB / "index.html", "/setup": WEB / "setup.html"}
+POLICY = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+          "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 FILES = {
-    "/": (WEB / "index.html", "text/html; charset=utf-8"),
-    "/style.css": (WEB / "style.css", "text/css; charset=utf-8"),
+    **{f"/{name}.css": (WEB / f"{name}.css", "text/css; charset=utf-8") for name in ("style", "setup")},
     **{f"/{name}.js": (WEB / f"{name}.js", "text/javascript; charset=utf-8")
-       for name in ("app", "state", "geometry", "preview", "memory", "fixtures")},
+       for name in ("app", "state", "geometry", "preview", "memory", "fixtures", "api", "setup")},
     "/logo.svg": (WEB / "logo.svg", "image/svg+xml"),
     "/fonts/text.ttf": (export.TEXT_FONT, "font/ttf"),
     "/fonts/semibold.ttf": (export.FONT_SRC / "Rajdhani-SemiBold.ttf", "font/ttf"),
     "/fonts/icons.ttf": (export.ICON_FONT, "font/ttf"),
 }
 # What the product is called, everywhere it is shown. Nothing else depends on it.
-NAME = (Path(__file__).resolve().parent / "NAME").read_text().strip()
+NAME = (Path(__file__).resolve().parent / "NAME").read_text(encoding="utf-8").strip()
 MAX_DESIGN = 20_000
 MAX_STATE = 2_000_000
 # Which code is running, so a copy started before an update can be told apart.
@@ -48,31 +52,20 @@ VERSION = hashlib.sha256(b"".join(
     p.read_bytes() for p in sorted(Path(__file__).parent.rglob("*")) if p.suffix in (".py", ".js", ".mc"))).hexdigest()[:12]
 
 
+# Pages carry this, and anything that changes or runs something must send it back.
+# Other websites can reach this port, but they can't read our pages to learn it.
+TOKEN = secrets.token_urlsafe(24)
+
+
 def state_file():
     """Where designs are kept: one JSON file, safe to read, copy or edit by hand."""
-    folder = os.environ.get("BUILDER_HOME") or Path.home() / "Library/Application Support/WatchFaceBuilder"
-    return Path(folder) / "faces.json"
-
-
-def read_state():
-    try:
-        return json.loads(state_file().read_text())
-    except (OSError, ValueError):
-        return None
-
-
-def write_state(state):
-    path = state_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Written beside the old file and swapped in, so a crash cannot leave half a file.
-    draft = path.with_suffix(f".{threading.get_ident()}.tmp")
-    draft.write_text(json.dumps(state, indent=1, ensure_ascii=False))
-    draft.replace(path)
+    return toolkit.data_dir() / "faces.json"
 
 
 build_slots = threading.Semaphore(2)
 
 
+@functools.lru_cache(maxsize=None)
 def font_facts(size):
     """What the page needs to draw and measure text exactly as this screen size does."""
     fonts = {n: export.text_font(catalog.scale(cap, size)) for n, cap in catalog.FONT_CAPS.items()}
@@ -88,7 +81,7 @@ def font_facts(size):
 
 
 def catalog_payload():
-    """Everything the page needs. Positions stay in 280ths; geometry.js scales them."""
+    """Everything the design page needs. Positions stay in 280ths; geometry.js scales them."""
     watches = sorted(catalog.watches().values(), key=lambda w: w["name"].casefold())
     return dict(
         metrics={k: dict(label=m["label"], sample=m["sample"], widest=m["widest"], wide=catalog.is_wide(k),
@@ -113,7 +106,8 @@ class Simulator:
             return s.connect_ex(("127.0.0.1", self.PORT)) == 0
 
     def start(self, sdk):
-        subprocess.Popen([sdk / "connectiq"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        start = {"mac": ["/usr/bin/open", "-a", sdk / "ConnectIQ.app"], "windows": [sdk / "simulator.exe"]}
+        subprocess.Popen(start.get(toolkit.SYSTEM, [sdk / "simulator"]), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.time() + 20
         while not self.is_up():
             if time.time() > deadline:
@@ -121,16 +115,22 @@ class Simulator:
             time.sleep(0.5)
 
     def show(self, prg, watch):
-        path = Path(tempfile.gettempdir()) / "watch-face-builder-preview.prg"
-        sdk = catalog.sdk_dir() / "bin"
+        sdk = toolkit.need("sdk") / "bin"
         with self.lock:
+            folder = toolkit.data_dir()
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / "preview.prg"
             path.write_bytes(prg)
             if not self.is_up():
                 self.start(sdk)
             if self.face and self.face.poll() is None:
                 self.face.terminate()
-            self.face = subprocess.Popen([sdk / "monkeydo", path, watch],
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            shell = sdk / ("shell.exe" if toolkit.SYSTEM == "windows" else "shell")
+            self.face = subprocess.Popen(
+                [str(a) for a in (*toolkit.java_args("com.garmin.monkeybrains.monkeydodeux.MonkeyDoDeux"),
+                                  "-f", path, "-d", watch, "-s", shell)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW if toolkit.SYSTEM == "windows" else 0)
 
 
 simulator = Simulator()
@@ -162,56 +162,96 @@ class Handler(BaseHTTPRequestHandler):
             origin is None or origin.removeprefix("http://") in allowed)
 
     def do_GET(self):
+        """Pages and facts. Nothing here changes or starts anything."""
         if not self.is_local():
             return self.reply(403, {"error": "Not allowed."})
         path = self.path.split("?")[0]
+        if path == "/" and not toolkit.ready():
+            return self.reply(302, b"", headers=[("Location", "/setup")])
+        if path in PAGES:
+            page = PAGES[path].read_text(encoding="utf-8").replace("{{name}}", NAME).replace("{{token}}", TOKEN)
+            return self.reply(200, page.encode(), "text/html; charset=utf-8",
+                              [("Content-Security-Policy", POLICY), ("Referrer-Policy", "no-referrer")])
         if path == "/api/about":
             return self.reply(200, {"app": "watch-face-builder", "version": VERSION})
         if path == "/api/state":
-            return self.reply(200, read_state())
+            return self.reply(200, toolkit.read_json(state_file()))
+        if path == "/api/setup":
+            return self.reply(200, setup_view())
         if path == "/icon.png":
             return self.reply(200, self.server.icon, "image/png")
         if path == "/api/catalog":
-            return self.reply(200, self.server.catalog)
+            return self.reply(200, catalog_payload())
         if path in FILES:
             file, kind = FILES[path]
-            body = file.read_bytes()
-            if path == "/":
-                body = body.replace(b"{{name}}", NAME.encode())
-            return self.reply(200, body, kind)
+            return self.reply(200, file.read_bytes(), kind)
         self.reply(404, {"error": "Not found."})
 
     def do_POST(self):
         if not self.is_local() or self.headers.get("Content-Type") != "application/json":
             return self.reply(403, {"error": "Not allowed."})
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > (MAX_STATE if self.path == "/api/state" else MAX_DESIGN):
-            return self.reply(413, {"error": "That design is too large."})
         try:
-            body = json.loads(self.rfile.read(length))
-            if self.path == "/api/state":
-                if not isinstance(body, dict) or "design" not in body:
-                    raise ValueError
-                write_state(body)
-                return self.reply(200, {"ok": True})
-            design, watch = body["design"], str(body["watch"])
-        except (ValueError, KeyError, TypeError):
+            length = int(self.headers.get("Content-Length") or 0)
+            if not 0 <= length <= (MAX_STATE if self.path == "/api/state" else MAX_DESIGN):
+                return self.reply(413, {"error": "That design is too large."})
+            # Read before refusing, or the connection is cut before the answer arrives.
+            text = self.rfile.read(length)
+            if not secrets.compare_digest(self.headers.get("X-Token", "").encode(), TOKEN.encode()):
+                return self.reply(403, {"error": f"{NAME} was restarted\nReload this page, then try again."})
+            body = json.loads(text)
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
             return self.reply(400, {"error": "The request was not understood."})
         try:
+            if self.path.startswith("/api/setup"):
+                return self.change_setup(body)
+            if self.path == "/api/state":
+                if not isinstance(body.get("design"), dict):
+                    return self.reply(400, {"error": "The request was not understood."})
+                toolkit.save_json(state_file(), body)
+                return self.reply(200, {"ok": True})
+            if self.path not in ("/api/export", "/api/simulate"):
+                return self.reply(404, {"error": "Not found."})
+            design, watch = body.get("design"), str(body.get("watch"))
             with build_slots:
-                if self.path == "/api/export":
-                    prg = export.export(design, watch)
-                    name = export.file_name(export.check(design))
-                    return self.reply(200, prg, "application/octet-stream",
-                                      [("Content-Disposition", f'attachment; filename="{name}"')])
+                prg = export.export(design, watch)
                 if self.path == "/api/simulate":
-                    simulator.show(export.export(design, watch), watch)
+                    simulator.show(prg, watch)
                     return self.reply(200, {"ok": True})
-            self.reply(404, {"error": "Not found."})
+            name = export.file_name(export.check(design))
+            self.reply(200, prg, "application/octet-stream", [("Content-Disposition", f'attachment; filename="{name}"')])
         except export.DesignError as e:
             self.reply(400, {"error": str(e)})
         except (RuntimeError, subprocess.SubprocessError, OSError) as e:
-            self.reply(500, {"error": str(e)})
+            # Perhaps Java or the SDK was moved or updated since we last looked.
+            broken = any(i["state"] != "ok" for i in toolkit.refresh().values())
+            self.reply(500, {"error": str(e), "setup": broken})
+
+    def change_setup(self, body):
+        """The setup screen's actions. Each answers with how things stand afterwards."""
+        try:
+            if self.path == "/api/setup":
+                toolkit.choose(str(body.get("item")), body.get("path"))
+            elif self.path == "/api/setup/check":
+                toolkit.refresh()
+            elif self.path == "/api/setup/key":
+                toolkit.make_key()
+            elif self.path == "/api/setup/browse":
+                return self.reply(200, {"path": toolkit.browse(str(body.get("item")))})
+            elif self.path == "/api/setup/test":
+                toolkit.refresh()
+                with build_slots:
+                    export.export(catalog.PRESETS["lcd_classic"], next(iter(catalog.watches()), ""))
+            else:
+                return self.reply(404, {"error": "Not found."})
+            self.reply(200, setup_view())
+        except (RuntimeError, ValueError, subprocess.SubprocessError, OSError) as e:
+            self.reply(400, {"error": str(e)})
+
+
+def setup_view():
+    return dict(items=toolkit.status(), ready=toolkit.ready(), computer=toolkit.computer())
 
 
 def neighbour(url):
@@ -256,7 +296,7 @@ if __name__ == "__main__":
             webbrowser.open(url)
         sys.exit()
     url = f"http://localhost:{server.server_address[1]}"
-    server.catalog = catalog_payload()
+    toolkit.status()  # look for everything before the first page asks
     picture = io.BytesIO()
     icon(128).save(picture, "PNG")
     server.icon = picture.getvalue()

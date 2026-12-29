@@ -27,8 +27,11 @@ DOT = 3.0
 
 
 def svg():
-    shapes = [f'<path{" class=\"lit\"" if i == LIT else ""} d="M{" ".join(f"{x:.2f} {y:.2f}" for x, y in pts)}Z"/>'
-              for i, pts in enumerate(segments())]
+    shapes = []
+    for i, points in enumerate(segments()):
+        lit = ' class="lit"' if i == LIT else ""
+        line = " ".join(f"{x:.2f} {y:.2f}" for x, y in points)
+        shapes.append(f'<path{lit} d="M{line}Z"/>')
     dots = [f'<rect class="dot" x="{x - DOT:.1f}" y="{y - DOT:.1f}" width="{2 * DOT:.0f}" height="{2 * DOT:.0f}"/>' for x, y in COLON]
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' + "".join(shapes + dots) + "</svg>\n"
 

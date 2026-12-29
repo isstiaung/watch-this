@@ -1,8 +1,9 @@
 """Check the builder. Usage: tools/.venv/bin/python builder/check.py [--all]
 
-  1. the page's logic: state machines, positions, overlaps, memory (needs Node)
-  2. the exporter accepts every design the page can produce
-  3. every preset compiles; with --all, a face for every supported watch (3 minutes)
+  1. setup, on pretend computers with things missing or broken (needs a JDK, not just Java)
+  2. the page's logic: state machines, positions, overlaps, memory (needs Node)
+  3. the exporter accepts every design the page can produce
+  4. every preset compiles; with --all, a face for every supported watch (3 minutes)
 
 The costs in web/memory.js are the one thing not checked here. To measure them
 again, print System.getSystemStats().usedMemory at the end of onUpdate in
@@ -64,6 +65,11 @@ def compiles(everything):
 
 
 if __name__ == "__main__":
+    setup = subprocess.Popen([sys.executable, HERE / "tests/test_setup.py"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     with tempfile.TemporaryDirectory() as folder:
         page_logic(folder)
+    said, _ = setup.communicate()
+    if setup.returncode:
+        sys.exit(said)
+    print("ok  setup:", said.split("Ran ")[1].split()[0], "tests")
     compiles("--all" in sys.argv)

@@ -6,7 +6,6 @@ Usage: export.py <design.json> <watch-id> <output.prg>
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import uuid
@@ -15,10 +14,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 import catalog
+import toolkit
 
 ROOT = Path(__file__).resolve().parent
 FONT_SRC = ROOT.parent / "tools/font-src"
-KEY = ROOT.parent / "developer_key.der"
 TEXT_FONT = FONT_SRC / "Rajdhani-Bold.ttf"
 ICON_FONT = FONT_SRC / "Phosphor-Fill.ttf"
 # Each font carries only what it draws, since fonts count towards a face's memory.
@@ -93,7 +92,7 @@ def _write_bmfont(out, name, height, glyphs, sheet):
         f'page id=0 file="{name}.png"', f"chars count={len(glyphs)}"]
     lines += [f"char id={ord(ch)} x={x} y=0 width={w} height={height} xoffset={left} yoffset=0 "
               f"xadvance={advance} page=0 chnl=15" for ch, x, w, left, advance in glyphs]
-    (out / f"{name}.fnt").write_text("\n".join(lines) + "\n")
+    (out / f"{name}.fnt").write_text(encoding="utf-8", data="\n".join(lines) + "\n")
 
 
 def make_text_font(out, name, cap_height):
@@ -201,26 +200,26 @@ def launcher_icon(path, size, colour):
 def write_project(design, watch, out):
     """Write a complete Connect IQ project for one design on one watch."""
     copy_engine(design, watch, out / "source")
-    (out / "source/Cfg.mc").write_text(config_source(design, watch))
-    (out / "source/Layout.mc").write_text(layout_source(design, watch))
+    (out / "source/Cfg.mc").write_text(encoding="utf-8", data=config_source(design, watch))
+    (out / "source/Layout.mc").write_text(encoding="utf-8", data=layout_source(design, watch))
     fonts, drawables = out / "resources/fonts", out / "resources/drawables"
     fonts.mkdir(parents=True)
     drawables.mkdir()
     for name, cap_height in catalog.FONT_CAPS.items():
         make_text_font(fonts, name, catalog.scale(cap_height, watch["size"]))
     make_icon_font(fonts, catalog.scale(16, watch["size"]), shown(design, watch).values())
-    (fonts / "fonts.xml").write_text("<fonts>" + "".join(
+    (fonts / "fonts.xml").write_text(encoding="utf-8", data="<fonts>" + "".join(
         f'<font id="{i}" filename="{f}.fnt" antialias="true"/>' for i, f in
         (("LabelFont", "label"), ("ValueFont", "value"), ("DateFont", "date"), ("IconFont", "icons"))
     ) + "</fonts>\n")
     launcher_icon(drawables / "icon.png", watch["icon"], design["colours"]["main"])
-    (drawables / "drawables.xml").write_text(
+    (drawables / "drawables.xml").write_text(encoding="utf-8", data=
         '<drawables><bitmap id="LauncherIcon" filename="icon.png"/></drawables>\n')
-    (out / "resources/strings.xml").write_text(
+    (out / "resources/strings.xml").write_text(encoding="utf-8", data=
         f'<strings><string id="AppName">{design["name"]}</string></strings>\n')
-    (out / "monkey.jungle").write_text("project.manifest = manifest.xml\n")
+    (out / "monkey.jungle").write_text(encoding="utf-8", data="project.manifest = manifest.xml\n")
     app_id = uuid.uuid5(NAMESPACE, design["name"].lower())
-    (out / "manifest.xml").write_text(f'''<?xml version="1.0"?>
+    (out / "manifest.xml").write_text(encoding="utf-8", data=f'''<?xml version="1.0"?>
 <iq:manifest xmlns:iq="http://www.garmin.com/xml/connectiq" version="3">
   <iq:application entry="FaceApp" id="{app_id}" launcherIcon="@Drawables.LauncherIcon"
       minApiLevel="3.1.0" name="@Strings.AppName" type="watchface" version="1.0.0">
@@ -247,17 +246,14 @@ def export(design, watch_id):
     watch = catalog.watches().get(watch_id)
     if not watch:
         raise DesignError("That watch is not supported.")
-    if not KEY.exists():
-        raise RuntimeError(f"No signing key at {KEY}.")
+    compiler, key = toolkit.java_args(toolkit.COMPILER), toolkit.need("key")
     with tempfile.TemporaryDirectory(prefix="face-") as tmp:
         project = Path(tmp) / "project"
         project.mkdir()
         write_project(design, watch, project)
         prg = Path(tmp) / "face.prg"
-        run = subprocess.run(
-            [catalog.sdk_dir() / "bin/monkeyc", "-f", project / "monkey.jungle", "-d", watch_id,
-             "-o", prg, "-y", KEY, "-l", "2", "-r"],
-            capture_output=True, text=True, timeout=120)
+        run = toolkit.run([*compiler, "-f", project / "monkey.jungle", "-d", watch_id,
+                           "-o", prg, "-y", key, "-l", "2", "-r"], timeout=120)
         if run.returncode or not prg.exists():
             errors = [l.replace(str(project), "") for l in (run.stdout + run.stderr).splitlines()
                       if "ERROR" in l]
@@ -278,7 +274,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     source, target, destination = sys.argv[1:]
     try:
-        Path(destination).write_bytes(export(json.loads(Path(source).read_text()), target))
+        Path(destination).write_bytes(export(json.loads(Path(source).read_text(encoding="utf-8")), target))
     except (DesignError, RuntimeError) as e:
         sys.exit(str(e))
     print("Wrote", destination)

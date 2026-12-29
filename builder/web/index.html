@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{name}}</title>
+<meta name="token" content="{{token}}">
 <link rel="preload" href="/fonts/semibold.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="/style.css">
 <link rel="icon" href="/icon.png">
@@ -19,6 +20,8 @@
     <button type="button" id="redo" class="tool" aria-label="Redo" title="Redo">
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 16 7.5 12.5 11M15.5 7.5H8a4 4 0 0 0 0 8h4"/></svg></button>
   </div>
+  <a href="/setup" class="tool" aria-label="Setup" title="Setup">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/></svg></a>
   <button type="button" id="simulate" class="button">Open in simulator</button>
   <button type="button" id="export" class="button primary">Export</button>
 </header>

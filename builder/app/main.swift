@@ -36,10 +36,6 @@ final class Builder: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDo
         let output = Pipe()
         server.executableURL = URL(fileURLWithPath: info["BuilderPython"] as? String ?? "")
         server.arguments = [folder + "/server.py", "--app"]
-        var environment = ProcessInfo.processInfo.environment
-        // Apps opened from the Finder do not get the terminal's PATH, and Garmin's compiler needs Java.
-        environment["PATH"] = (info["BuilderPath"] as? String ?? "") + ":/usr/bin:/bin:/usr/sbin:/sbin"
-        server.environment = environment
         server.standardInput = lifeline
         server.standardOutput = output
         let errors = Pipe()
@@ -85,6 +81,11 @@ final class Builder: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDo
 
     // Exported faces go to Downloads, as they would from a browser.
     func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // Links to other sites, like Garmin's download page, belong in the browser.
+        if let url = action.request.url, ["http", "https"].contains(url.scheme), url.host != "localhost" {
+            if action.navigationType == .linkActivated { NSWorkspace.shared.open(url) }
+            return decisionHandler(.cancel)
+        }
         decisionHandler(action.shouldPerformDownload ? .download : .allow)
     }
     func webView(_ web: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }

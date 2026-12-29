@@ -5,8 +5,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 builder="$(dirname "$here")"
 project="$(dirname "$builder")"
 python="$project/tools/.venv/bin/python"
-java="$(command -v java)" || { echo "Garmin's compiler needs Java, and it isn't installed." >&2; exit 1; }
-"$python" -c "import PIL" || { echo "Missing Pillow in $project/tools/.venv" >&2; exit 1; }
+"$python" -c "import PIL, cryptography" || { echo "Run: $project/tools/.venv/bin/pip install -r $project/tools/requirements.txt" >&2; exit 1; }
 
 name="$(cat "$builder/NAME")"
 app="$project/$name.app"
@@ -16,16 +15,16 @@ mkdir -p "$work/new.app/Contents/MacOS" "$work/new.app/Contents/Resources"
 "$python" "$here/make_logo.py"
 cp "$here/icon.icns" "$work/new.app/Contents/Resources/"
 swiftc -O "$here/main.swift" -o "$work/new.app/Contents/MacOS/builder"
-"$python" - "$work/new.app/Contents/Info.plist" "$builder" "$python" "$(dirname "$java")" "$name" <<'PY'
+"$python" - "$work/new.app/Contents/Info.plist" "$builder" "$python" "$name" <<'PY'
 import plistlib, sys
-target, builder, python, path, name = sys.argv[1:]
+target, builder, python, name = sys.argv[1:]
 with open(target, "wb") as f:
     plistlib.dump(dict(
         CFBundleName=name, CFBundleIdentifier="local.watch-face-builder", CFBundleExecutable="builder",
         CFBundleIconFile="icon", CFBundlePackageType="APPL", CFBundleShortVersionString="1.0", CFBundleVersion="1",
         LSMinimumSystemVersion="14.0", NSHighResolutionCapable=True,
         NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True),
-        BuilderFolder=builder, BuilderPython=python, BuilderPath=path), f)
+        BuilderFolder=builder, BuilderPython=python), f)
 PY
 codesign --force --sign - "$work/new.app" 2>/dev/null
 # Replace only an app this script made.

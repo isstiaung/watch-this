@@ -1,6 +1,7 @@
 // The page: turns state into DOM, and clicks, drags and keys into events.
 // What can happen, and when, is decided in state.js.
 
+import { post } from "/api.js";
 import { drawFace } from "/preview.js";
 import { boxes, clamp, movable, outer, positionOf, problems, snap } from "/geometry.js";
 import { memoryUse } from "/memory.js";
@@ -54,9 +55,7 @@ async function remembered() {
   }
 }
 async function store(value) {
-  const response = await fetch("/api/state", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value), keepalive: true,
-  }).catch(() => null);
+  const response = await post("/api/state", value, { keepalive: true }).catch(() => null);
   return !!response?.ok;
 }
 let saving = null;
@@ -141,7 +140,7 @@ function renderBar() {
 }
 
 function renderNotice() {
-  const { phase, action, file, message } = state.job, notice = $("notice");
+  const { phase, action, file, message, setup } = state.job, notice = $("notice");
   notice.hidden = phase === "idle" || phase === "building";
   if (notice.hidden) return;
   notice.className = `notice ${phase}`;
@@ -150,9 +149,10 @@ function renderNotice() {
     ...(phase === "failed" ? [el("strong", { textContent: first }), ...(rest.length ? [el("pre", { textContent: rest.join("\n") })] : [])]
       : action === "simulate" ? [el("strong", { textContent: "Loaded in Garmin's simulator" })]
         : [el("strong", { textContent: `${file} is in your downloads` }), el("ol", {},
-          el("li", { textContent: "Plug in the watch and open OpenMTP." }),
+          el("li", { textContent: /Mac/.test(navigator.userAgent) ? "Plug in the watch and open OpenMTP." : "Plug in the watch and open it in your file manager." }),
           el("li", { textContent: "Copy the file into GARMIN/APPS on the watch." }),
           el("li", { textContent: "Unplug it, then choose the face on the watch." }))]),
+    ...(setup ? [el("a", { className: "link", href: "/setup", textContent: "Open setup" })] : []),
     el("button", { type: "button", className: "link", textContent: "Close", onclick: () => send("job.dismiss") }));
 }
 
@@ -166,10 +166,11 @@ async function run(action) {
   // The face that was asked for, even if editing carries on while it builds.
   const design = { ...state.design, name: state.design.name.trim() }, { watch } = state;
   try {
-    const response = await fetch(`/api/${action}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ watch, design }),
-    });
-    if (!response.ok) throw new Error((await response.json()).error);
+    const response = await post(`/api/${action}`, { watch, design });
+    if (!response.ok) {
+      const { error, setup } = await response.json();
+      return send("job.fail", { message: error, setup });
+    }
     if (action === "simulate") return send("job.done", {});
     const file = /filename="(.+?)"/.exec(response.headers.get("Content-Disposition"))[1];
     const link = el("a", { href: URL.createObjectURL(await response.blob()), download: file });

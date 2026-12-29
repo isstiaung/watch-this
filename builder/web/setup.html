@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up {{name}}</title>
+<meta name="token" content="{{token}}">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/setup.css">
+<link rel="icon" href="/icon.png">
+</head>
+<body class="setup">
+<main>
+  <header>
+    <div class="progress" id="progress" aria-hidden="true"></div>
+    <div>
+      <h1>Set up {{name}}</h1>
+      <p id="summary" role="status">Looking for what's already on this computer.</p>
+    </div>
+  </header>
+  <ol id="items"></ol>
+  <footer>
+    <p id="result" class="result" role="alert"></p>
+    <button type="button" id="check" class="button">Check again</button>
+    <button type="button" id="start" class="button primary" disabled>Make a test face and start</button>
+  </footer>
+</main>
+<script type="module" src="/setup.js"></script>
+</body>
+</html>

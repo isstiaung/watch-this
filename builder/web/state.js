@@ -215,7 +215,7 @@ const on = {
     if (s.job.phase !== "building") return s;
     return { ...s, job: { phase: "done", action: s.job.action, file } };
   },
-  "job.fail": (c, s, { message }) => ({ ...s, job: { phase: "failed", message } }),
+  "job.fail": (c, s, { message, setup = false }) => ({ ...s, job: { phase: "failed", message, setup } }),
   "job.dismiss": (c, s) => (s.job.phase === "building" ? s : { ...s, job: { phase: "idle" } }),
 
   "saved.add": (c, s, { design }) => ({ ...s, saved: { ...s.saved, [design.name]: structuredClone(design) } }),

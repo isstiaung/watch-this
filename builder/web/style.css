@@ -61,7 +61,7 @@ ul { list-style: none; padding: 0; }
 }
 .primary { background: var(--pick); color: var(--on-pick); box-shadow: none; padding: 0 22px; font-weight: 700; }
 .button:disabled { opacity: .55; }
-.tool { width: 36px; height: 40px; display: grid; place-items: center; border-radius: 8px; }
+.tool { color: var(--ink); width: 36px; height: 40px; display: grid; place-items: center; border-radius: 8px; }
 .tool svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .tool:disabled { opacity: .3; }
 
@@ -115,7 +115,7 @@ ul { list-style: none; padding: 0; }
 .notice.failed strong { color: var(--bad); }
 .notice pre { font: inherit; color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .notice ol { padding-left: 1.2em; margin: 8px 0 0; display: grid; gap: 4px; }
-.notice .link { margin-top: 12px; }
+.notice .link { display: inline-block; margin: 12px 14px 0 0; }
 
 /* ---- panes ---- */
 main { display: grid; grid-template-columns: 216px minmax(0, 1fr) 336px; }

@@ -6,9 +6,9 @@ scale(). web/geometry.js does the same for the preview; check.py compares them.
 import functools
 import json
 import re
-from pathlib import Path
 
-GARMIN = Path.home() / "Library/Application Support/Garmin/ConnectIQ"
+import toolkit
+
 MIN_API = (3, 1, 0)
 
 # id matches the enum in engine/source/Metrics.mc. icon is a Phosphor codepoint;
@@ -208,35 +208,44 @@ def layout_pixels(design, size):
 FONT_CAPS = {"label": 10, "value": 16, "date": 18}
 
 
-def sdk_dir():
-    sdks = sorted((GARMIN / "Sdks").glob("connectiq-sdk-*"), key=lambda p: p.stat().st_mtime)
-    if not sdks:
-        raise RuntimeError("No Connect IQ SDK found. Install one with Garmin's SDK Manager.")
-    return sdks[-1]
+def watches():
+    """Every downloaded watch the engine supports, by its Garmin id."""
+    return read_watches(toolkit.garmin_dir() / "Devices")[0]
 
 
 @functools.lru_cache(maxsize=1)
-def watches():
-    """Every downloaded watch the engine supports: round, colour, recent API."""
-    symbols = {m["needs"] for m in METRICS.values() if m.get("needs")}
-    found = {}
-    for path in sorted((GARMIN / "Devices").glob("*/compiler.json")):
-        info = json.loads(path.read_text())
-        api = max(tuple(map(int, p["connectIQVersion"].split("."))) for p in info["partNumbers"])
-        if (not any(t["type"] == "watchFace" for t in info["appTypes"]) or info["bitsPerPixel"] < 8
-                or not info["deviceFamily"].startswith("round-") or api < MIN_API):
+def read_watches(folder):
+    """The supported watches in a folder of Garmin's device files, and the names of any it couldn't read."""
+    found, damaged = {}, []
+    for path in sorted(folder.glob("*/compiler.json")):
+        try:
+            watch = read_watch(path)
+        except (OSError, ValueError, KeyError, TypeError, StopIteration):
+            damaged.append(path.parent.name)
             continue
-        device = path.parent.name
-        debug = path.parent / f"{device}.api.debug.xml"
-        text = debug.read_text(errors="ignore") if debug.exists() else ""
-        has = {s for s in symbols if re.search(rf'"{s}"', text)}
-        simulator = json.loads((path.parent / "simulator.json").read_text())
-        has.discard("solar")
-        if simulator.get("solarChargingSupport"):
-            has.add("solar")
-        found[device] = dict(
-            id=device, name=re.sub("[®™]", "", info["displayName"]), size=info["resolution"]["width"],
-            screen=info["displayType"], icon=info["launcherIcon"]["width"], api=api[0],
-            memory=next(t["memoryLimit"] for t in info["appTypes"] if t["type"] == "watchFace"),
-            metrics=[k for k, m in METRICS.items() if not m.get("needs") or m["needs"] in has])
-    return found
+        if watch:
+            found[watch["id"]] = watch
+    return found, damaged
+
+
+def read_watch(path):
+    """One watch, or None if the engine can't run on it: it must be round, in colour and recent."""
+    symbols = {m["needs"] for m in METRICS.values() if m.get("needs")}
+    info = json.loads(path.read_text(encoding="utf-8"))
+    api = max(tuple(map(int, p["connectIQVersion"].split("."))) for p in info["partNumbers"])
+    if (not any(t["type"] == "watchFace" for t in info["appTypes"]) or info["bitsPerPixel"] < 8
+            or not info["deviceFamily"].startswith("round-") or api < MIN_API):
+        return None
+    device = path.parent.name
+    debug = path.parent / f"{device}.api.debug.xml"
+    text = debug.read_text(encoding="utf-8", errors="ignore") if debug.exists() else ""
+    has = {s for s in symbols if re.search(rf'"{s}"', text)}
+    simulator = json.loads((path.parent / "simulator.json").read_text(encoding="utf-8"))
+    has.discard("solar")
+    if simulator.get("solarChargingSupport"):
+        has.add("solar")
+    return dict(
+        id=device, name=re.sub("[®™]", "", info["displayName"]), size=info["resolution"]["width"],
+        screen=info["displayType"], icon=info["launcherIcon"]["width"], api=api[0],
+        memory=next(t["memoryLimit"] for t in info["appTypes"] if t["type"] == "watchFace"),
+        metrics=[k for k, m in METRICS.items() if not m.get("needs") or m["needs"] in has])
