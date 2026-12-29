@@ -241,6 +241,21 @@ class Requests(Computer):
         self.assertTrue(json.loads(text)["ready"])
         self.assertNotIn((self.data / toolkit.KEY_NAME).read_bytes()[60:90].hex().encode(), text)
 
+    def test_damaged_designs_file_is_kept(self):
+        self.data.mkdir(parents=True)
+        (self.data / "faces.json").write_text('{"saved": {"Precious"')
+        for _ in range(2):
+            self.assertEqual(self.post("/api/state", dict(design={}))[0].status, 200)
+        kept = [*self.data.glob("faces-damaged-*.json")]
+        self.assertEqual([k.read_text() for k in kept], ['{"saved": {"Precious"'])
+
+    def test_malformed_designs_get_an_answer(self):
+        self.install()
+        for part in ("layout", "wake", "colours", "slots", "moves", "effects", "name"):
+            for odd in (5, "x", [1], {"a": [1]}, [[]], True):
+                design = {**catalog.PRESETS["neon_chakra"], part: odd}
+                self.assertIn(self.post("/api/export", dict(design=design, watch="nope"))[0].status, (400, 500), (part, odd))
+
     def test_odd_requests(self):
         for path, body, status in (("/api/setup", dict(item="java", path=5), 400), ("/api/setup", dict(item=[], path="/"), 400),
                                    ("/api/setup", [], 400), ("/api/nope", {}, 404), ("/api/setup/nope", {}, 404),

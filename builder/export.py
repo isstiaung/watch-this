@@ -34,6 +34,9 @@ def check(design):
     """Return a clean copy of a design, or raise DesignError."""
     if not isinstance(design, dict):
         raise DesignError("The design is not a JSON object.")
+    for part, kind in dict(layout=str, wake=str, wheel=str, colours=dict, slots=dict, moves=dict, effects=dict).items():
+        if not isinstance(design.get(part, kind()), kind):
+            raise DesignError(f"The design's {part} is not valid.")
     design = catalog.upgrade(design)
     name = str(design.get("name", "")).strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 \-]{0,23}", name):
@@ -62,7 +65,7 @@ def check(design):
     slots = {}
     for part, place in layout["places"].items():
         metric = design["slots"].get(part, "none")
-        if metric != "none" and metric not in catalog.KINDS[place["kind"]]:
+        if metric != "none" and metric not in [*catalog.KINDS[place["kind"]]]:
             raise DesignError(f"'{part}' cannot show that.")
         if catalog.is_wide(metric) and not place["wide"] and part not in moves:
             raise DesignError(f"{catalog.METRICS[metric]['label']} is too long for '{part}'.")

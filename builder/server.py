@@ -65,6 +65,14 @@ def state_file():
 build_slots = threading.Semaphore(2)
 
 
+def save_state(state):
+    file = state_file()
+    if file.exists() and toolkit.read_json(file) is None:
+        # It can't be read, so the page began without it. Keep it: someone may be able to repair it.
+        file.replace(file.with_name(f"faces-damaged-{time.strftime('%Y%m%d-%H%M%S')}.json"))
+    toolkit.save_json(file, state)
+
+
 @functools.lru_cache(maxsize=None)
 def font_facts(size):
     """What the page needs to draw and measure text exactly as this screen size does."""
@@ -209,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/state":
                 if not isinstance(body.get("design"), dict):
                     return self.reply(400, {"error": "The request was not understood."})
-                toolkit.save_json(state_file(), body)
+                save_state(body)
                 return self.reply(200, {"ok": True})
             if self.path not in ("/api/export", "/api/simulate"):
                 return self.reply(404, {"error": "Not found."})
