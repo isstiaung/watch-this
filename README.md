@@ -60,4 +60,4 @@ Start with [builder/AGENTS.md](builder/AGENTS.md). Run `tools/.venv/bin/python b
 
 `source/`, `resources/`, `manifest.xml` and `monkey.jungle` are Neon Chakra, the hand-made face this grew out of.
 
-The typeface is [Rajdhani](tools/font-src/OFL-Rajdhani.txt) and the icons are [Phosphor](tools/font-src/LICENSE-Phosphor.txt). Watch This is not made or endorsed by Garmin.
+Watch This is free to use, change and share under the [MIT licence](LICENSE). The typeface is [Rajdhani](tools/font-src/OFL-Rajdhani.txt) and the icons are [Phosphor](tools/font-src/LICENSE-Phosphor.txt). Watch This is not made or endorsed by Garmin.
