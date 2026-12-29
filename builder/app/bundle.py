@@ -48,11 +48,15 @@ WEBVIEW = ("https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.44
 WEBVIEW_FILES = ["lib/net462/Microsoft.Web.WebView2.Core.dll", "lib/net462/Microsoft.Web.WebView2.WinForms.dll",
                  "runtimes/win-x64/native/WebView2Loader.dll"]
 # Parts of Python the builder never uses: its installer, its own editor and windows, headers and tests.
-UNUSED = ["include", "libs", "tcl", "Scripts", "share", "lib/pkgconfig", "lib/tcl9*", "lib/tk9*", "lib/itcl*", "lib/thread*", "lib/lib*",
-          "DLLs/_test*", "DLLs/_ctypes_test*", "DLLs/_tkinter*", "DLLs/tcl*", "DLLs/libtommath*", "DLLs/xxlimited*",
-          *(f"{{lib}}/{name}" for name in ("ensurepip", "idlelib", "tkinter", "turtledemo", "turtle.py", "test", "config-3.14-darwin",
-                                           "lib-dynload/_test*", "lib-dynload/_ctypes_test*", "lib-dynload/_tkinter*", "lib-dynload/xxlimited*",
-                                           "encodings/__pycache__", "site-packages/*"))]
+# A list for each system, because Windows ignores case, and one's "lib/thread*" would be the other's "Lib/threading.py".
+UNUSED = {
+    "mac": ["include", "share", "lib/pkgconfig", "lib/tcl9*", "lib/tk9*", "lib/itcl*", "lib/thread*", "lib/lib*", "{lib}/config-3.14-darwin",
+            *(f"{{lib}}/lib-dynload/{name}" for name in ("_test*", "_ctypes_test*", "_tkinter*", "xxlimited*"))],
+    "windows": ["include", "libs", "tcl", "Scripts",
+                *(f"DLLs/{name}" for name in ("_test*", "_ctypes_test*", "_tkinter*", "xxlimited*", "tcl*", "libtommath*"))],
+    "both": [f"{{lib}}/{name}" for name in ("ensurepip", "idlelib", "tkinter", "turtledemo", "turtle.py", "test",
+                                            "encodings/__pycache__", "site-packages/*")],
+}
 
 
 def fetch(url, sha256):
@@ -64,11 +68,11 @@ def fetch(url, sha256):
     return data
 
 
-def add_python(system, out):
+def add_python(name, system, out):
     with tarfile.open(fileobj=io.BytesIO(fetch(f"{PYTHON_AT}{system['python']}-install_only_stripped.tar.gz", system["sha256"]))) as packed:
         packed.extractall(out, filter="data")
     python = out / "python"
-    for pattern in UNUSED:
+    for pattern in UNUSED[name] + UNUSED["both"]:
         for path in python.glob(pattern.format(lib=system["lib"])):
             shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
     if (python / "bin").is_dir():
@@ -108,7 +112,7 @@ def licences(system, out):
 def main(name, out):
     system = SYSTEMS[name]
     out.mkdir(parents=True)
-    add_python(system, out)
+    add_python(name, system, out)
     add_builder(out)
     parts = list(licences(system, out))
     if name == "windows":
