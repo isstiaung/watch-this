@@ -72,8 +72,12 @@ jobs:
       - name: Open it
         run: |
           inside="/Applications/Watch This.app/Contents/Resources"
-          "$inside/python/bin/python3.14" builder/app/opens.py "/Applications/Watch This.app/Contents/MacOS/builder" "$inside"
+          "$inside/python/bin/python3.14" builder/app/opens.py "/Applications/Watch This.app/Contents/MacOS/builder" "$inside" mac.png
           codesign --verify --deep --strict "/Applications/Watch This.app"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: picture-mac
+          path: mac.png
       - name: The setup tests, with its own Python
         run: '"/Applications/Watch This.app/Contents/Resources/python/bin/python3.14" builder/tests/test_setup.py'
   opens-windows:
@@ -100,7 +104,11 @@ jobs:
       - name: Open it
         run: |
           $app = "$env:LOCALAPPDATA\Programs\Watch This"
-          & "$app\python\python.exe" builder/app/opens.py "$app\Watch This.exe" $app
+          & "$app\python\python.exe" builder/app/opens.py "$app\Watch This.exe" $app windows.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: picture-windows
+          path: windows.png
       - name: The setup tests, with its own Python
         run: '& "$env:LOCALAPPDATA\Programs\Watch This\python\python.exe" builder/tests/test_setup.py'
       - name: Remove it
