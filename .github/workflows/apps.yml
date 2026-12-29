@@ -1,0 +1,119 @@
+# Builds the Mac and Windows downloads, then installs and opens each one as a person would, on a computer that never had it.
+# Runs when a change touches the apps, and for every release.
+name: apps
+on:
+  workflow_call:
+  pull_request:
+    paths: ["builder/**", "tools/font-src/**", ".github/workflows/apps.yml"]
+permissions:
+  contents: read
+concurrency: # a newer push to a pull request replaces the run before it
+  group: apps-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+env:
+  PYTHONDONTWRITEBYTECODE: 1 # the tests borrow the app's own Python, and must not leave files in it
+jobs:
+  mac:
+    runs-on: macos-26-intel # it builds for Apple silicon all the same; GitHub is often short of those
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Pillow, which draws the logo
+        # cryptography isn't needed to build, and has no Intel version
+        run: python -m pip install "$(grep '^pillow==' tools/requirements.txt)"
+      - run: PYTHON=python builder/app/build.sh out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: out/
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -r tools/requirements.txt
+      - run: builder/app/windows/build.ps1 out
+        shell: pwsh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: out/
+          if-no-files-found: error
+  opens-mac:
+    needs: mac
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac
+          path: files
+      - name: Install it
+        run: |
+          (cd files && shasum -a 256 --check --strict ./*.sha256)
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/disk" files/Watch-This-mac.dmg
+          cp -R "$RUNNER_TEMP/disk/Watch This.app" /Applications/
+          hdiutil detach "$RUNNER_TEMP/disk"
+          codesign --verify --deep --strict "/Applications/Watch This.app"
+      - name: Open it
+        run: |
+          inside="/Applications/Watch This.app/Contents/Resources"
+          "$inside/python/bin/python3.14" builder/app/opens.py "/Applications/Watch This.app/Contents/MacOS/builder" "$inside" mac.png
+          codesign --verify --deep --strict "/Applications/Watch This.app"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: picture-mac
+          path: mac.png
+      - name: The setup tests, with its own Python
+        run: '"/Applications/Watch This.app/Contents/Resources/python/bin/python3.14" builder/tests/test_setup.py'
+  opens-windows:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: files
+      - name: Install it
+        run: |
+          $sum = (Get-Content files/Watch-This-windows-setup.exe.sha256).Split(' ')[0]
+          if ((Get-FileHash files/Watch-This-windows-setup.exe).Hash -ne $sum) { throw 'the checksum is wrong' }
+          $setup = Start-Process files/Watch-This-windows-setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log' -Wait -PassThru
+          if ($setup.ExitCode) { Get-Content setup.log -Tail 40; throw "the installer ended with $($setup.ExitCode)" }
+      - name: Open it
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Watch This"
+          & "$app\python\python.exe" builder/app/opens.py "$app\Watch This.exe" $app windows.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: picture-windows
+          path: windows.png
+      - name: The setup tests, with its own Python
+        run: '& "$env:LOCALAPPDATA\Programs\Watch This\python\python.exe" builder/tests/test_setup.py'
+      - name: Remove it
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Watch This"
+          Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          for ($i = 0; (Test-Path $app) -and $i -lt 20; $i++) { Start-Sleep 1 }
+          if (Test-Path $app) { throw "left behind: $((Get-ChildItem -Recurse $app | Select-Object -First 20).FullName)" }
