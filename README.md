@@ -16,7 +16,7 @@ Get the file for your computer from [Releases](../../releases). The `.sha256` fi
 2. Open Watch This. macOS stops it the first time, because the app isn't registered with Apple.
 3. Go to **System Settings → Privacy & Security**, scroll down to Security and click **Open Anyway**. You do this once for each version.
 
-There's none for Intel Macs, because one of the libraries it needs no longer comes ready-made for them.
+There's none for Intel Macs, because one of the libraries it needs no longer comes ready-made for them. Running it from the code there means building that library, `cryptography`, yourself, which needs Rust and OpenSSL.
 
 **Windows** 10 or 11, 64-bit: `Watch-This-windows-setup.exe`
 

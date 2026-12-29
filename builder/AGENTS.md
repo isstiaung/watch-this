@@ -44,6 +44,13 @@ The watch has its own in `FaceView.mc`: `RESTING`, `WAKING`, `AWAKE`, changed on
 In the browser console, `builder.state`, `builder.events`, `builder.send(type, detail)` and `builder.problems()`
 read and drive the page without clicking.
 
+## Releasing
+
+1. Check for security updates to everything a download holds: `tools/requirements.txt`, `app/libraries.txt`, and the Python and WebView2 in `app/bundle.py`. Dependabot only watches the first.
+2. Raise `VERSION`, by pull request.
+3. When `check` is green on main, push the tag: `git tag v0.1.0 && git push origin v0.1.0`. GitHub builds both apps, installs and opens each one, and publishes only if both work.
+4. Signed out, download both files, check them against their `.sha256`, and open the Mac one from a browser download, the only way to see macOS's real warning.
+
 ## Rules that are easy to break
 
 - Positions are in 280ths of the screen. `scale()` in Python and JavaScript and `Draw.px()` in Monkey C must round the same way.

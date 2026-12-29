@@ -5,12 +5,15 @@ Needs pip and git. Takes only files that are committed, so nothing private on th
 """
 import hashlib
 import io
+import json
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -26,9 +29,8 @@ SYSTEMS = {
     "windows": dict(python="x86_64-pc-windows-msvc", sha256="2f672c11688b2da2978d8cdad544ae6b8260e015a913f0890b57855da0d7a69d",
                     platform="win_amd64", lib="Lib", icon="icon.ico"),
 }
-# The licences of what is built into this Python.
+# The licences of what is built into this Python. It brings its own, which on Windows also covers Microsoft's runtime.
 PARTS = {
-    "cpython": "86e61415828a8b5b06ec8d024e6f086ce155a8b85fd0c419c0ba4dc004e74fdd",
     "bzip2": "1f38bbc7caacafd65169276d759c0d88c991b753b643ce35d0e45ea1971dd441",
     "expat": "122f2c27000472a201d337b9b31f7eb2b52d091b02857061a8880371612d9534",
     "libedit": "29cea33c32bbc9785142386377915612a2fa786482c46843383384aded2e09b1",
@@ -97,9 +99,42 @@ def add_builder(out):
         shutil.copyfile(PROJECT / name, out / name)
 
 
-def licences(system, out):
+def rust_licences(libraries):
+    """The Rust code inside cryptography, which lists its parts and their checksums but not their licences."""
+    parts = json.loads(next(libraries.glob("cryptography-*.dist-info/sboms/cryptography-rust.cyclonedx.json")).read_text(encoding="utf-8"))["components"]
+
+    def texts(part):
+        name, version = part["name"], part["version"]
+        with tarfile.open(fileobj=io.BytesIO(fetch(f"https://static.crates.io/crates/{name}/{name}-{version}.crate", part["hashes"][0]["content"]))) as packed:
+            found = {packed.extractfile(m).read().decode("utf-8").strip() for m in packed if m.isfile()
+                     and re.match(r"(licen[cs]e|copying|copyright|notice)", PurePosixPath(m.name).name, re.I)
+                     and "GPL" not in PurePosixPath(m.name).name}  # self_cell offers a choice, and we take Apache
+        if not found:
+            raise SystemExit(f"{name} {version}, inside cryptography, brings no licence.")
+        return f"{name} {version}", found
+
+    # The rest are cryptography's own, under its own licence.
+    with ThreadPoolExecutor(8) as pool:
+        found = list(pool.map(texts, [p for p in parts if p.get("hashes")]))
+    covers = {}  # many share the same text, so each is printed once
+    for name, those in found:
+        for text in those:
+            covers.setdefault(text, []).append(name)
+    return [f"For {', '.join(names)}:\n\n{text}" for text, names in sorted(covers.items(), key=lambda c: c[1])]
+
+
+def licences(name, system, out):
     """Every text in one file, each under the name of what it covers."""
-    yield f"Python {PYTHON}, and what is built into it", [fetch(f"{TEXTS_AT}{part}.txt", sha).decode() for part, sha in PARTS.items()]
+    python = out / "python"
+    own = (python / ("LICENSE.txt" if name == "windows" else system["lib"] + "/LICENSE.txt")).read_text(encoding="utf-8")
+    runtime = [p.name for p in sorted(python.glob("vcruntime*.dll"))]
+    if runtime:
+        if "Microsoft Distributable Code" not in own:
+            raise SystemExit("Python's licence no longer covers Microsoft's runtime.")
+        yield "Microsoft's C runtime", [f"{' and '.join(runtime)} are Microsoft's, and are passed on as part of Python for Windows.\n"
+                                        "The terms are under \"Microsoft Distributable Code\" in Python's licence, which is next."]
+    yield f"Python {PYTHON}, and what is built into it", [own, *(fetch(f"{TEXTS_AT}{part}.txt", sha).decode() for part, sha in PARTS.items())]
+    yield "The Rust libraries inside cryptography", rust_licences(python / system["lib"] / "site-packages")
     for about in sorted((out / "python" / system["lib"] / "site-packages").glob("*.dist-info")):
         texts = [p for p in sorted(about.rglob("*")) if p.is_file() and p.name.upper().startswith(("LICEN", "COPYING", "NOTICE", "AUTHORS"))]
         if not texts:
@@ -114,7 +149,7 @@ def main(name, out):
     out.mkdir(parents=True)
     add_python(name, system, out)
     add_builder(out)
-    parts = list(licences(system, out))
+    parts = list(licences(name, system, out))
     if name == "windows":
         with zipfile.ZipFile(io.BytesIO(fetch(*WEBVIEW))) as packed:
             for file in WEBVIEW_FILES:
