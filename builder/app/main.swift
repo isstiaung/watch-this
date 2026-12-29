@@ -1,0 +1,124 @@
+// The Mac app: starts the builder, shows it in a window, and stops it on quit.
+// Built by build.sh, which records where the builder is in Info.plist.
+import Cocoa
+import WebKit
+
+let name = Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "Watch Face Builder"
+
+final class Builder: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDownloadDelegate {
+    private var window: NSWindow!
+    private let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    private let server = Process()
+    private let lifeline = Pipe()  // the server stops when this closes
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = name
+        window.minSize = NSSize(width: 420, height: 560)
+        window.backgroundColor = NSColor(name: nil) {
+            $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                ? NSColor(red: 0.114, green: 0.129, blue: 0.145, alpha: 1) : NSColor(red: 0.835, green: 0.855, blue: 0.867, alpha: 1)
+        }
+        web.navigationDelegate = self
+        web.underPageBackgroundColor = window.backgroundColor
+        window.contentView = web
+        window.center()
+        window.setFrameAutosaveName("Main")
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        startServer()
+    }
+
+    private func startServer() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let folder = info["BuilderFolder"] as? String ?? ""
+        let output = Pipe()
+        server.executableURL = URL(fileURLWithPath: info["BuilderPython"] as? String ?? "")
+        server.arguments = [folder + "/server.py", "--app"]
+        var environment = ProcessInfo.processInfo.environment
+        // Apps opened from the Finder do not get the terminal's PATH, and Garmin's compiler needs Java.
+        environment["PATH"] = (info["BuilderPath"] as? String ?? "") + ":/usr/bin:/bin:/usr/sbin:/sbin"
+        server.environment = environment
+        server.standardInput = lifeline
+        server.standardOutput = output
+        let errors = Pipe()
+        server.standardError = errors
+        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let text = String(decoding: handle.availableData, as: UTF8.self)
+            guard let at = text.range(of: "http://"), let url = URL(string: text[at.lowerBound...].trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+            handle.readabilityHandler = nil
+            DispatchQueue.main.async { self?.web.load(URLRequest(url: url)) }
+        }
+        server.terminationHandler = { [weak self] _ in
+            let why = String(decoding: errors.fileHandleForReading.availableData, as: UTF8.self)
+            DispatchQueue.main.async { self?.fail(why.split(separator: "\n").last.map(String.init) ?? "The builder stopped.") }
+        }
+        do { try server.run() } catch {
+            fail("The builder isn't at \(folder). If you moved the project, run builder/app/build.sh there again.")
+        }
+    }
+
+    private func fail(_ why: String) {
+        let alert = NSAlert()
+        alert.messageText = "\(name) can't run"
+        alert.informativeText = why
+        alert.runModal()
+        NSApp.terminate(nil)
+    }
+
+    func applicationWillTerminate(_ note: Notification) {
+        server.terminationHandler = nil
+        if server.isRunning { server.terminate() }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+
+    // Give the page a moment to save before the server goes.
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard server.isRunning, web.url != nil else { return .terminateNow }
+        web.evaluateJavaScript("dispatchEvent(new Event('pagehide'))") { _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { app.reply(toApplicationShouldTerminate: true) }
+        }
+        return .terminateLater
+    }
+
+    // Exported faces go to Downloads, as they would from a browser.
+    func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(action.shouldPerformDownload ? .download : .allow)
+    }
+    func webView(_ web: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename name: String, completionHandler: @escaping (URL?) -> Void) {
+        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        let base = (name as NSString).deletingPathExtension, kind = (name as NSString).pathExtension
+        var file = folder.appendingPathComponent(name), n = 2
+        while FileManager.default.fileExists(atPath: file.path) {
+            file = folder.appendingPathComponent("\(base) \(n).\(kind)")
+            n += 1
+        }
+        completionHandler(file)
+    }
+}
+
+/// No Undo in the Edit menu: the page has its own, and the menu would swallow Command-Z.
+func menu() -> NSMenu {
+    func group(_ title: String, _ items: [(String, Selector, String)]) -> NSMenuItem {
+        let holder = NSMenuItem(), list = NSMenu(title: title)
+        for (item, action, key) in items { list.addItem(withTitle: item, action: action, keyEquivalent: key) }
+        holder.submenu = list
+        return holder
+    }
+    let bar = NSMenu()
+    bar.addItem(group(name, [("Hide \(name)", #selector(NSApplication.hide(_:)), "h"), ("Quit \(name)", #selector(NSApplication.terminate(_:)), "q")]))
+    bar.addItem(group("Edit", [("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
+                               ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")]))
+    bar.addItem(group("Window", [("Minimise", #selector(NSWindow.performMiniaturize(_:)), "m"), ("Close", #selector(NSWindow.performClose(_:)), "w")]))
+    return bar
+}
+
+let app = NSApplication.shared
+let builder = Builder()
+app.delegate = builder
+app.setActivationPolicy(.regular)
+app.mainMenu = menu()
+app.run()

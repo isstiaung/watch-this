@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{name}}</title>
+<link rel="preload" href="/fonts/semibold.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/icon.png">
+</head>
+<body>
+<header class="bar">
+  <h1 class="brand" id="brand" title="{{name}}"><span class="hidden">{{name}}</span></h1>
+  <input id="name" class="name" maxlength="24" autocomplete="off" spellcheck="false" aria-label="Face name">
+  <span class="pick watch"><select id="watch" aria-label="Watch"></select></span>
+  <div class="history">
+    <button type="button" id="undo" class="tool" aria-label="Undo" title="Undo">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 4 4 7.5 7.5 11M4.5 7.5H12a4 4 0 0 1 0 8H8"/></svg></button>
+    <button type="button" id="redo" class="tool" aria-label="Redo" title="Redo">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4 16 7.5 12.5 11M15.5 7.5H8a4 4 0 0 0 0 8h4"/></svg></button>
+  </div>
+  <button type="button" id="simulate" class="button">Open in simulator</button>
+  <button type="button" id="export" class="button primary">Export</button>
+</header>
+
+<div id="notice" class="notice" role="status" hidden></div>
+
+<main>
+  <nav class="library" aria-label="Faces">
+    <h2>Presets</h2>
+    <div id="presets" class="faces"></div>
+    <section id="yours" hidden>
+      <h2>Your faces</h2>
+      <div id="faces" class="faces"></div>
+    </section>
+  </nav>
+
+  <section class="stage" aria-label="Your watch face">
+    <div class="tools">
+      <div class="segmented" role="group" aria-label="What clicking the dial does">
+        <button type="button" data-tool="data">Choose data</button>
+        <button type="button" data-tool="arrange">Move things</button>
+      </div>
+      <p id="hint" class="hint"></p>
+      <button type="button" id="put-back" class="link" hidden></button>
+      <button type="button" id="put-all-back" class="link" hidden>Put everything back</button>
+    </div>
+
+    <div class="bench" id="bench">
+      <svg id="leads" class="leads" aria-hidden="true"></svg>
+      <div class="case" id="case">
+        <canvas id="dial" role="img" aria-label="Preview of your watch face"></canvas>
+        <svg id="guides" class="guides" viewBox="0 0 280 280" aria-hidden="true"></svg>
+        <div id="spots" class="spots"></div>
+      </div>
+      <div id="callouts" class="callouts"></div>
+    </div>
+
+    <ul id="warnings" class="warnings" aria-live="polite"></ul>
+
+    <div class="views">
+      <div class="segmented" role="group" aria-label="Watch state">
+        <button type="button" data-screen="raised">Raised</button>
+        <button type="button" data-screen="resting">Resting</button>
+        <button type="button" data-screen="low">Low battery</button>
+      </div>
+      <div class="segmented" role="group" aria-label="Numbers shown in the preview">
+        <button type="button" data-values="typical">Typical</button>
+        <button type="button" data-values="longest">Longest</button>
+        <button type="button" data-values="missing">No data</button>
+      </div>
+      <div class="segmented" role="group" aria-label="Clock shown in the preview">
+        <button type="button" data-clock="12">12 h</button>
+        <button type="button" data-clock="24">24 h</button>
+      </div>
+    </div>
+
+    <div class="memory" id="memory">
+      <span class="memory-name">Memory</span>
+      <div class="memory-bar" role="img"></div>
+      <span class="memory-total"></span>
+      <p class="memory-parts"></p>
+    </div>
+  </section>
+
+  <aside class="inspector" aria-label="Design">
+    <section>
+      <h2>Layout</h2>
+      <div id="layouts" class="layouts"></div>
+    </section>
+    <section>
+      <h2>Colours</h2>
+      <div id="colours" class="colours"></div>
+      <div id="palette" class="palette" hidden></div>
+    </section>
+    <section>
+      <h2>Wake-up <button type="button" id="replay" class="link">Play again</button></h2>
+      <div id="wakes" class="wakes"></div>
+      <p id="wake-hint" class="note"></p>
+    </section>
+    <section>
+      <h2>Effects</h2>
+      <div id="effects" class="effects"></div>
+    </section>
+  </aside>
+</main>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

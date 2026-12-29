@@ -1,0 +1,13 @@
+# Signing keys: each person makes their own. Never commit one.
+*.der
+*.pem
+
+# Built files
+/bin/
+*.prg
+*.app/
+/builder/app/icon.icns
+
+.venv/
+__pycache__/
+.DS_Store
