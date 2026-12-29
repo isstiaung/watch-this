@@ -2,6 +2,7 @@ import Toybox.Activity;
 import Toybox.ActivityMonitor;
 import Toybox.Complications;
 import Toybox.Lang;
+import Toybox.Math;
 import Toybox.SensorHistory;
 import Toybox.System;
 import Toybox.Time;
@@ -124,7 +125,7 @@ class Metrics {
             return null;
         }
         var feet = System.getDeviceSettings().elevationUnits == System.UNIT_STATUTE;
-        return (feet ? metres * 3.28084 : metres).toNumber();
+        return Math.round(feet ? metres * 3.28084 : metres).toNumber();
     }
 
     private function temperature() as Number? {
@@ -137,7 +138,7 @@ class Metrics {
             return null;
         }
         var fahrenheit = System.getDeviceSettings().temperatureUnits == System.UNIT_STATUTE;
-        return (fahrenheit ? celsius * 1.8 + 32 : celsius).toNumber();
+        return Math.round(fahrenheit ? celsius * 1.8 + 32 : celsius).toNumber();
     }
 
     private function vo2Max() as Number? {

@@ -23,8 +23,8 @@ METRICS = {
                  needs="getBodyBatteryHistory"),
     "stress": dict(id=5, label="Stress", icon=0xE74E, sample="28", widest="100",
                    needs="getStressHistory"),
-    "sleep": dict(id=6, label="Sleep", icon=0xE330, sample="78", widest="100",
-                  needs="getBodyBatteryHistory"),
+    "sleep": dict(id=6, label="Sleep", icon=0xE330, sample="78", widest="100", needs="getBodyBatteryHistory",
+                  note="Your sleep score. When the watch doesn't offer one, the Body Battery you gained overnight."),
     "vo2": dict(id=7, label="VO2 max", icon=None, sample="47", widest="88",
                 needs="vo2maxRunning"),
     "solar": dict(id=8, label="Solar intensity", icon=0xE472, sample="35", widest="100",
@@ -37,7 +37,7 @@ METRICS = {
     "distance": dict(id=13, label="Distance (km)", icon=0xE318, sample="5.2", widest="88.8"),
     "active": dict(id=14, label="Weekly minutes", icon=0xE492, sample="145",
                    widest="1888", needs="activeMinutesWeek"),
-    "temperature": dict(id=15, label="Temperature", icon=0xE5C6, sample="24", widest="-28",
+    "temperature": dict(id=15, label="Temperature", icon=0xE5C6, sample="24", widest="108",
                         needs="getCurrentConditions"),
 }
 # Which metrics each kind of place can show, besides "none".
@@ -220,7 +220,7 @@ def read_watches(folder):
     for path in sorted(folder.glob("*/compiler.json")):
         try:
             watch = read_watch(path)
-        except (OSError, ValueError, KeyError, TypeError, StopIteration):
+        except (OSError, ValueError, LookupError, TypeError, AttributeError, StopIteration):
             damaged.append(path.parent.name)
             continue
         if watch:

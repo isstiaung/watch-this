@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +32,7 @@ import toolkit
 from app.make_logo import icon
 
 WEB = Path(__file__).resolve().parent / "web"
+COOKIE = "watch-this"
 PAGES = {"/": WEB / "index.html", "/setup": WEB / "setup.html"}
 POLICY = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
           "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -65,12 +67,27 @@ def state_file():
 build_slots = threading.Semaphore(2)
 
 
-def save_state(state):
+def read_state():
+    """The saved designs, and whether the file is there but can't be used."""
+    state = toolkit.read_json(state_file())
+    fine = state is not None and isinstance(state.get("saved", {}), dict)
+    return (state if fine else None), not fine and state_file().exists()
+
+
+def save_state(change):
+    """Apply one window's changes to the designs file, leaving faces it didn't touch alone."""
     file = state_file()
-    if file.exists() and toolkit.read_json(file) is None:
-        # It can't be read, so the page began without it. Keep it: someone may be able to repair it.
-        file.replace(file.with_name(f"faces-damaged-{time.strftime('%Y%m%d-%H%M%S')}.json"))
-    toolkit.save_json(file, state)
+    with toolkit.only_one():
+        now, damaged = read_state()
+        if damaged:
+            # It can't be read, so the page began without it. Keep it: someone may be able to repair it.
+            file.replace(file.with_name(f"faces-damaged-{time.strftime('%Y%m%d-%H%M%S')}.json"))
+        now = now or {}
+        faces = {**now.get("saved", {}), **change["set"]}
+        for name in change["remove"]:
+            faces.pop(name, None)
+        toolkit.save_json(file, {**now, "watch": change.get("watch"), "clock": change.get("clock"),
+                                 "design": change["design"], "saved": faces})
 
 
 @functools.lru_cache(maxsize=None)
@@ -92,7 +109,7 @@ def catalog_payload():
     """Everything the design page needs. Positions stay in 280ths; geometry.js scales them."""
     watches = sorted(catalog.watches().values(), key=lambda w: w["name"].casefold())
     return dict(
-        metrics={k: dict(label=m["label"], sample=m["sample"], widest=m["widest"], wide=catalog.is_wide(k),
+        metrics={k: dict(label=m["label"], sample=m["sample"], widest=m["widest"], wide=catalog.is_wide(k), note=m.get("note"),
                          icon=chr(m["icon"]) if m["icon"] else "") for k, m in catalog.METRICS.items()},
         layouts=catalog.LAYOUTS, kinds=catalog.KINDS, wakes=catalog.WAKES, presets=catalog.PRESETS,
         colours=catalog.COLOURS, effects=catalog.EFFECTS, effect_styles=catalog.EFFECT_STYLES,
@@ -156,6 +173,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()
@@ -166,28 +184,45 @@ class Handler(BaseHTTPRequestHandler):
         port = self.server.server_address[1]
         allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
         origin = self.headers.get("Origin")
-        return self.headers.get("Host") in allowed and (
+        # Browsers say when another site asked. Following a link here is fine; loading our files from there is not.
+        elsewhere = self.headers.get("Sec-Fetch-Site") == "cross-site" and self.headers.get("Sec-Fetch-Mode") != "navigate"
+        return self.headers.get("Host") in allowed and not elsewhere and (
             origin is None or origin.removeprefix("http://") in allowed)
+
+    def is_known(self):
+        """Whether this browser has been given our key."""
+        # Everything on localhost shares cookies, whatever its port. Python's own reader stops at the first odd one.
+        cookies = (c.strip().partition("=") for c in self.headers.get("Cookie", "").split(";"))
+        key = toolkit.browser_key().encode()
+        return any(name == COOKIE and secrets.compare_digest(value.encode(), key) for name, _, value in cookies)
 
     def do_GET(self):
         """Pages and facts. Nothing here changes or starts anything."""
         if not self.is_local():
             return self.reply(403, {"error": "Not allowed."})
-        path = self.path.split("?")[0]
+        path, _, query = self.path.partition("?")
+        if path == "/api/about":
+            return self.reply(200, {"app": "watch-face-builder", "version": VERSION})
+        given = urllib.parse.parse_qs(query).get("key", [""])[0]
+        if path == "/" and secrets.compare_digest(given.encode(), toolkit.browser_key().encode()):
+            return self.reply(302, b"", headers=[("Location", "/"), (
+                "Set-Cookie", f"{COOKIE}={given}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000")])
+        if not self.is_known():
+            return self.reply(403, f"Open {NAME} from its app, or with the full address shown in your terminal.".encode(),
+                              "text/plain; charset=utf-8")
         if path == "/" and not toolkit.ready():
             return self.reply(302, b"", headers=[("Location", "/setup")])
         if path in PAGES:
             page = PAGES[path].read_text(encoding="utf-8").replace("{{name}}", NAME).replace("{{token}}", TOKEN)
             return self.reply(200, page.encode(), "text/html; charset=utf-8",
                               [("Content-Security-Policy", POLICY), ("Referrer-Policy", "no-referrer")])
-        if path == "/api/about":
-            return self.reply(200, {"app": "watch-face-builder", "version": VERSION})
         if path == "/api/state":
-            return self.reply(200, toolkit.read_json(state_file()))
+            state, damaged = read_state()
+            return self.reply(200, {"damaged": str(state_file().parent)} if damaged else state)
         if path == "/api/setup":
             return self.reply(200, setup_view())
         if path == "/icon.png":
-            return self.reply(200, self.server.icon, "image/png")
+            return self.reply(200, picture(), "image/png")
         if path == "/api/catalog":
             return self.reply(200, catalog_payload())
         if path in FILES:
@@ -196,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {"error": "Not found."})
 
     def do_POST(self):
-        if not self.is_local() or self.headers.get("Content-Type") != "application/json":
+        if not self.is_local() or not self.is_known() or self.headers.get("Content-Type") != "application/json":
             return self.reply(403, {"error": "Not allowed."})
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -206,18 +241,22 @@ class Handler(BaseHTTPRequestHandler):
             text = self.rfile.read(length)
             if not secrets.compare_digest(self.headers.get("X-Token", "").encode(), TOKEN.encode()):
                 return self.reply(403, {"error": f"{NAME} was restarted\nReload this page, then try again."})
-            body = json.loads(text)
+            body = json.loads(text, parse_constant=_no_such_number)
             if not isinstance(body, dict):
                 raise ValueError
-        except ValueError:
+        except (ValueError, RecursionError):
             return self.reply(400, {"error": "The request was not understood."})
         try:
             if self.path.startswith("/api/setup"):
                 return self.change_setup(body)
             if self.path == "/api/state":
-                if not isinstance(body.get("design"), dict):
+                if not (isinstance(body.get("design"), dict) and isinstance(body.get("set"), dict)
+                        and isinstance(body.get("remove"), list) and all(isinstance(n, str) for n in body["remove"])):
                     return self.reply(400, {"error": "The request was not understood."})
-                save_state(body)
+                try:
+                    save_state(body)
+                except OSError as e:
+                    return self.reply(500, {"error": f"{toolkit.data_dir()} can't be written to: {e.strerror}."})
                 return self.reply(200, {"ok": True})
             if self.path not in ("/api/export", "/api/simulate"):
                 return self.reply(404, {"error": "Not found."})
@@ -233,8 +272,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(e)})
         except (RuntimeError, subprocess.SubprocessError, OSError) as e:
             # Perhaps Java or the SDK was moved or updated since we last looked.
-            broken = any(i["state"] != "ok" for i in toolkit.refresh().values())
-            self.reply(500, {"error": str(e), "setup": broken})
+            toolkit.refresh()
+            broken = toolkit.trouble()
+            self.reply(500, {"error": broken or str(e), "setup": bool(broken)})
 
     def change_setup(self, body):
         """The setup screen's actions. Each answers with how things stand afterwards."""
@@ -256,6 +296,17 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, setup_view())
         except (RuntimeError, ValueError, subprocess.SubprocessError, OSError) as e:
             self.reply(400, {"error": str(e)})
+
+
+def _no_such_number(text):
+    raise ValueError(f"{text} is not JSON")
+
+
+@functools.lru_cache(maxsize=1)
+def picture():
+    out = io.BytesIO()
+    icon(128).save(out, "PNG")
+    return out.getvalue()
 
 
 def setup_view():
@@ -280,6 +331,35 @@ def neighbour(url):
     return "older" if b"<title>{{name}}" in get("/") else "other"
 
 
+class Server(ThreadingHTTPServer):
+    # On Windows this setting would let another program share the port.
+    allow_reuse_address = toolkit.SYSTEM != "windows"
+
+
+class Server6(Server):
+    address_family = socket.AF_INET6
+
+
+def listen(port):
+    """Take a port on both of localhost's addresses, so nothing else can answer for us."""
+    server = Server(("127.0.0.1", port), Handler)
+    try:
+        twin = Server6(("::1", server.server_address[1]), Handler)
+    except OSError as e:
+        if not taken(e):
+            return server  # no IPv6 here, so localhost can only mean 127.0.0.1
+        server.server_close()
+        if port:
+            raise
+        return listen(port)  # any free port will do: try the next
+    threading.Thread(target=twin.serve_forever, daemon=True).start()
+    return server
+
+
+def taken(error):
+    return error.errno == errno.EADDRINUSE or (toolkit.SYSTEM == "windows" and error.errno == errno.EACCES)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8280)
@@ -288,26 +368,26 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.app:
         args.port, args.no_open = 0, True
-    url = f"http://localhost:{args.port}"
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+        url, key = f"http://localhost:{args.port}", f"/?key={toolkit.browser_key()}"
     except OSError as e:
-        if e.errno != errno.EADDRINUSE:
+        sys.exit(f"{NAME} keeps your designs in {toolkit.data_dir()}, and it can't write there: {e.strerror}.")
+    try:
+        server = listen(args.port)
+    except OSError as e:
+        if not taken(e):
             raise
         found = neighbour(url)
         if found == "other":
             sys.exit(f"Another program is using port {args.port}. Try: --port {args.port + 1}")
         if found == "older":
             sys.exit("An older copy is still running. Stop it (Ctrl+C in its terminal), then run this again.")
-        print(f"{NAME} is already running:", url)
+        print(f"{NAME} is already running:", url + key)
         if not args.no_open:
-            webbrowser.open(url)
+            webbrowser.open(url + key)
         sys.exit()
-    url = f"http://localhost:{server.server_address[1]}"
+    url = f"http://localhost:{server.server_address[1]}{key}"
     toolkit.status()  # look for everything before the first page asks
-    picture = io.BytesIO()
-    icon(128).save(picture, "PNG")
-    server.icon = picture.getvalue()
     print(f"{NAME} is running:", url, flush=True)
     if args.app:
         # The app holds the other end of our input; it closes even if the app crashes.

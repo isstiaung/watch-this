@@ -7,7 +7,8 @@
 //   tool    { mode: "data" } | { mode: "arrange", selected, drag: null | {name, at, guides} }
 //   screen  raised | waking(left) | resting | low
 //             raised --wake.play--> waking --wake.tick (last)--> raised
-//   job     idle | building(action) | done(action, file?) | failed(message)
+//   job     idle | building(action) | done(action, file?, replaced?) | failed(message) | removed(design) | left(design)
+//             the last two hold a design that would otherwise be lost, until the notice is closed
 //             building is the only state that ignores a new job.start
 //   history past / design / future, with quick repeats of one edit merged
 //
@@ -61,21 +62,39 @@ export function usable(catalog, design) {
 /** The starting state, picking up what an earlier visit saved. */
 export function initial(catalog, saved) {
   const design = saved?.design && usable(catalog, saved.design);
-  const faces = Object.entries(saved?.saved ?? saved?.faces ?? {})
-    .map(([name, d]) => [name, usable(catalog, d)]).filter(([, d]) => d);
   return {
     watch: catalog.watches.some((w) => w.id === saved?.watch) ? saved.watch
       : (catalog.watches.find((w) => w.id === "fenix7x") ?? catalog.watches[0]).id,
     design: design || structuredClone(catalog.presets.neon_chakra),
     past: [], future: [], lastEdit: null, trying: null,
-    saved: Object.fromEntries(faces),
+    saved: openable(catalog, saved?.saved),
     tool: { mode: "data" }, screen: { mode: "raised" }, job: { phase: "idle" },
     palette: null, clock: saved?.clock ?? "12", values: "typical",
   };
 }
 
-/** What is worth keeping between visits. */
-export const persisted = ({ watch, design, saved, clock }) => ({ watch, design, saved, clock });
+/** The saved face that saving this one would replace, or null. Names that differ only in capitals are one app on a watch. */
+export function replaces(s, design) {
+  const name = Object.keys(s.saved).find((n) => n.toLowerCase() === design.name.toLowerCase());
+  return name !== undefined && !same(s.saved[name], design) ? s.saved[name] : null;
+}
+/** The design under a name no other saved face has: "Night Run", then "Night Run 2". */
+function renamed(s, design) {
+  const base = design.name.trim() || "Untitled";
+  let d = { ...design, name: base };
+  for (let n = 2; replaces(s, d); n++) d = { ...design, name: `${base.slice(0, 23 - String(n).length)} ${n}` };
+  return d;
+}
+
+/** What to save: the open design, and only the faces that differ from `known`, what the file had when we last looked.
+ *  Other windows share the file, so sending every face would undo what they did. */
+export function toSave({ watch, design, saved, clock }, known) {
+  const set = Object.fromEntries(Object.entries(saved).filter(([name, d]) => !known[name] || !same(d, known[name])));
+  return { watch, design, clock, set, remove: Object.keys(known).filter((name) => !(name in saved)) };
+}
+/** The faces in a file that this version can open. The rest stay in the file, untouched. */
+export const openable = (catalog, faces) => Object.fromEntries(
+  Object.entries(faces ?? {}).map(([name, d]) => [name, usable(catalog, d)]).filter(([, d]) => d));
 
 export const watchOf = (catalog, s) => catalog.watches.find((w) => w.id === s.watch);
 
@@ -138,7 +157,9 @@ const arranging = (s) => s.tool.mode === "arrange";
 const on = {
   "design.open": (c, s, { design }) => {
     const tool = arranging(s) ? { mode: "arrange", selected: null, drag: null } : s.tool;
-    return { ...edit(s, structuredClone(design)), tool };
+    // An edited design that isn't in the list would be lost, so offer to keep it.
+    const lost = !same(design, s.design) && !source(c, s) && s.job.phase !== "building";
+    return { ...edit(s, structuredClone(design)), tool, job: lost ? { phase: "left", design: s.design } : s.job };
   },
   "design.rename": (c, s, { name }) => edit(s, { ...s.design, name }, "name"),
   "layout.set": (c, s, { layout }) => {
@@ -211,17 +232,27 @@ const on = {
   },
 
   "job.start": (c, s, { action }) => (s.job.phase === "building" ? s : { ...s, job: { phase: "building", action } }),
-  "job.done": (c, s, { file }) => {
+  "job.done": (c, s, { file, replaced = null }) => {
     if (s.job.phase !== "building") return s;
-    return { ...s, job: { phase: "done", action: s.job.action, file } };
+    return { ...s, job: { phase: "done", action: s.job.action, file, ...(replaced && { replaced }) } };
   },
   "job.fail": (c, s, { message, setup = false }) => ({ ...s, job: { phase: "failed", message, setup } }),
   "job.dismiss": (c, s) => (s.job.phase === "building" ? s : { ...s, job: { phase: "idle" } }),
 
-  "saved.add": (c, s, { design }) => ({ ...s, saved: { ...s.saved, [design.name]: structuredClone(design) } }),
+  "saved.sync": (c, s, { saved }) => (same(saved, s.saved) ? s : { ...s, saved }),
+  "saved.add": (c, s, { design }) => {
+    const { [replaces(s, design)?.name]: old, ...others } = s.saved;
+    return { ...s, saved: { ...(old && old.name !== design.name ? others : s.saved), [design.name]: structuredClone(design) } };
+  },
+  // Keep a design from a notice, beside any other face with its name.
+  "saved.keep": (c, s, { design }) => {
+    const kept = renamed(s, design), next = { ...s, saved: { ...s.saved, [kept.name]: structuredClone(kept) } };
+    return s.job.phase === "building" ? next : { ...next, job: { phase: "idle" } };
+  },
   "saved.remove": (c, s, { name }) => {
     const { [name]: gone, ...saved } = s.saved;
-    return gone ? { ...s, saved } : s;
+    // Say what went, so it can be put back. A build in progress keeps its place.
+    return gone ? { ...s, saved, job: s.job.phase === "building" ? s.job : { phase: "removed", design: gone } } : s;
   },
 };
 

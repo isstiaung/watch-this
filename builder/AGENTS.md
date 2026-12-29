@@ -51,6 +51,8 @@ read and drive the page without clicking.
 - Old saved designs must keep loading: extend `upgrade()` in both `catalog.py` and `state.js`.
 - The server listens on this computer only. Garmin's licence does not allow hosting its compiler for others.
 - Every request that changes or runs something is a POST through `web/api.js`, which adds a token other websites can't read. A GET must never do either.
+- `browser_key()` keeps other accounts on the same computer out. Opening the browser shows it in the process list for a moment, so it is not proof against someone watching for it.
+- Saves send only what changed (`toSave()` in `state.js`), because two windows can share one designs file.
 - Run programs through `toolkit.run()` or with a list of arguments. Never use a shell.
 - `developer_key.der` signs every face. Never publish it, log it or send it to the page, and never write over one.
 - Designs, chosen paths and the key live in the folder `toolkit.data_dir()` names. Set `WATCH_THIS_HOME` to use another one while testing.

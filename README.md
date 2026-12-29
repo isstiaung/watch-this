@@ -2,11 +2,13 @@
 
 Design a watch face for your Garmin, then put it on your wrist.
 
-Pick a layout, choose what each spot shows, drag things around, change the colours, and export a file your watch can run. It works with 117 round Garmin watches and comes with nine faces to start from. Everything runs on your own computer.
+Pick a layout, choose what each spot shows, drag things around, change the colours, and export a file your watch can run. It comes with nine faces to start from, and everything runs on your own computer.
+
+It makes faces for 117 round Garmin watches. All of them compile, and I've looked at a good few in Garmin's simulator. The only one I've worn is Neon Chakra, on a fēnix 7X. If one looks wrong on your watch, please open an issue.
 
 ## Run it
 
-You need Python 3.10 or newer.
+You need [Python](https://www.python.org/downloads/) 3.9 or newer. A Mac with Apple's command line tools already has it.
 
 On a Mac:
 
@@ -28,6 +30,8 @@ tools\.venv\Scripts\pip install -r tools\requirements.txt
 tools\.venv\Scripts\python builder\server.py
 ```
 
+If Windows can't find `py`, use `python` in its place.
+
 It opens in your browser. The first time, a setup screen looks for what it needs and helps you get what's missing:
 
 - **Java**, which Garmin's compiler runs on.
@@ -40,7 +44,11 @@ On a Mac, `builder/app/build.sh` also makes an app that opens in its own window.
 
 ## Put a face on your watch
 
-Plug in the watch and copy the exported `.prg` file into its `GARMIN/APPS` folder. On a Mac you need something like [OpenMTP](https://openmtp.ganeshrvel.com/) to see the watch.
+Plug in the watch and copy the exported `.prg` file into its `GARMIN/APPS` folder. If you're updating a face, delete the old copy there. On a Mac you need something like [OpenMTP](https://openmtp.ganeshrvel.com/) to see the watch.
+
+Exporting also adds the face to "Your faces", so you can open it again later.
+
+"Sleep" is your sleep score. When your watch doesn't offer one, it's the Body Battery you gained overnight.
 
 ## Coming next
 

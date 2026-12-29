@@ -57,7 +57,8 @@ def compiles(everything):
         except RuntimeError as e:
             return f"{job[0]['name']} on {job[1]}: {e}"
     start = time.time()
-    with ThreadPoolExecutor(6) as pool:
+    # Each compiler keeps several cores busy, so leave most of them free.
+    with ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 3)) as pool:
         bad = [b for b in pool.map(build, jobs) if b]
     if bad:
         sys.exit("\n".join(bad))

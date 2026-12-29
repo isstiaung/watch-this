@@ -2,10 +2,12 @@
 
 A stand-in for Garmin's compiler answers --version, so this also runs on Windows in GitHub Actions.
 """
+import base64
 import http.client
 import json
 import os
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -111,6 +113,7 @@ class Finding(Computer):
     def test_one_damaged_watch_does_not_hide_the_rest(self):
         self.install(key=False)
         self.watch("damaged", "{ not json")
+        self.watch("odd", json.dumps({**WATCH, "deviceFamily": None}))
         self.assertEqual(self.states()["watches"], "ok")
         self.assertIn("damaged", toolkit.status()["watches"]["detail"])
         self.assertEqual([*catalog.watches()], ["good"])
@@ -123,8 +126,9 @@ class Finding(Computer):
     def test_damaged_settings_are_ignored(self):
         self.install(key=False)
         (self.data).mkdir(exist_ok=True)
-        (self.data / "settings.json").write_text("[1, 2")
-        self.assertEqual(self.states()["java"], "ok")
+        for text in ("[1, 2", "[]", '{"java": 5, "sdk": null}'):
+            (self.data / "settings.json").write_text(text)
+            self.assertEqual(self.states()["java"], "ok", text)
 
 
 class Choosing(Computer):
@@ -184,9 +188,20 @@ class Key(Computer):
         path = self.data / toolkit.KEY_NAME
         path.write_bytes(b"something precious")
         self.assertEqual(self.states()["key"], "broken")
-        with self.assertRaises(toolkit.ToolError):
-            toolkit.make_key()
-        self.assertEqual(path.read_bytes(), b"something precious")
+        toolkit.make_key()
+        self.assertEqual(toolkit.status()["key"]["state"], "ok")
+        self.assertEqual([p.read_bytes() for p in self.data.glob("developer_key-damaged-*.der")], [b"something precious"])
+
+    def test_a_chosen_key_that_broke_can_be_replaced(self):
+        toolkit.refresh()
+        toolkit.make_key()
+        mine = self.home / "mine.der"
+        (self.data / toolkit.KEY_NAME).rename(mine)
+        toolkit.choose("key", str(mine))
+        mine.write_bytes(b"")
+        self.assertEqual(self.states()["key"], "broken")
+        toolkit.make_key()
+        self.assertEqual((toolkit.status()["key"]["state"], mine.read_bytes()), ("ok", b""))
 
 
 class Requests(Computer):
@@ -195,6 +210,7 @@ class Requests(Computer):
     def setUp(self):
         super().setUp()
         toolkit.refresh()
+        self.cookie = f"{server.COOKIE}={toolkit.browser_key()}"
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         self.port = self.http.server_address[1]
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
@@ -203,7 +219,7 @@ class Requests(Computer):
 
     def ask(self, method, path, body=None, **headers):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
-        sent = {"Host": f"localhost:{self.port}", **{k.replace("_", "-"): v for k, v in headers.items()}}
+        sent = {"Host": f"localhost:{self.port}", "Cookie": self.cookie, **{k.replace("_", "-"): v for k, v in headers.items()}}
         connection.request(method, path, json.dumps(body) if body is not None else None, {k: v for k, v in sent.items() if v})
         answer = connection.getresponse()
         text = answer.read()
@@ -222,16 +238,61 @@ class Requests(Computer):
     def test_refuses_other_websites(self):
         body = dict(item="java", path=str(self.java))
         for headers in (dict(X_Token=""), dict(X_Token="guess"), dict(Host="evil.example"), dict(Host=f"evil.example:{self.port}"),
-                        dict(Origin="https://evil.example"), dict(Origin="null"), dict(Content_Type="text/plain")):
+                        dict(Origin="https://evil.example"), dict(Origin="null"), dict(Content_Type="text/plain"),
+                        dict(Cookie=""), dict(Cookie=f"{server.COOKIE}=guess"), dict(Sec_Fetch_Site="cross-site")):
             self.assertEqual(self.post("/api/setup", body, **headers)[0].status, 403, headers)
         self.assertEqual(self.ask("GET", "/setup", Host="evil.example")[0].status, 403)
         self.assertEqual(self.ask("GET", "/setup", Origin="https://evil.example")[0].status, 403)
+        self.assertEqual(self.ask("GET", "/icon.png", Sec_Fetch_Site="cross-site", Sec_Fetch_Mode="no-cors")[0].status, 403)
         self.assertEqual(toolkit.settings(), {})
+
+    def test_only_answers_browsers_with_the_key(self):
+        for path in ("/", "/setup", "/api/state", "/api/catalog", "/api/setup", "/icon.png", "/?key=guess", "/?key="):
+            self.assertEqual(self.ask("GET", path, Cookie="")[0].status, 403, path)
+        self.assertEqual(self.ask("GET", "/api/about", Cookie="")[0].status, 200)
+        answer, _ = self.ask("GET", f"/?key={toolkit.browser_key()}", Cookie="")
+        self.assertEqual((answer.status, answer.getheader("Location")), (302, "/"))
+        self.assertIn("HttpOnly", answer.getheader("Set-Cookie"))
+        self.assertEqual(self.ask("GET", "/setup", Cookie=answer.getheader("Set-Cookie").split(";")[0])[0].status, 200)
+        if toolkit.SYSTEM != "windows":
+            self.assertEqual(stat.S_IMODE((self.data / "browser_key").stat().st_mode), 0o600)
+
+    def test_a_missing_sdk_is_what_an_export_complains_about(self):
+        self.install()
+        (self.garmin / "current-sdk.cfg").unlink()
+        answer, text = self.post("/api/export", dict(design=catalog.PRESETS["field"], watch="good"))
+        self.assertEqual((answer.status, json.loads(text)), (500, {"error": "Garmin's SDK: not found on this computer", "setup": True}))
+
+    @unittest.skipIf(toolkit.SYSTEM == "windows", "folders are made read-only differently there")
+    def test_a_folder_it_cannot_write_to_is_named(self):
+        self.data.chmod(0o500)
+        self.addCleanup(self.data.chmod, 0o700)
+        answer, text = self.save(A={})
+        self.assertEqual(answer.status, 500)
+        self.assertIn("can't be written to", json.loads(text)["error"])
+
+    def test_other_programs_cookies_do_not_lock_anyone_out(self):
+        for others in ('a={"b": 1}; ', "odd[1]=x; ", "=; ;; ", 'q="open; '):
+            self.assertEqual(self.ask("GET", "/setup", Cookie=others + self.cookie)[0].status, 200, others)
+
+    def test_a_key_cut_short_is_replaced(self):
+        for text in ("", "abc"):
+            (self.data / "browser_key").write_text(text)
+            toolkit._browser_key.cache_clear()
+            self.assertGreaterEqual(len(toolkit.browser_key()), 32)
+            self.assertEqual(self.ask("GET", f"/?key={text}", Cookie="")[0].status, 403)
+
+    def test_a_designs_file_of_the_wrong_shape_is_kept(self):
+        (self.data / "faces.json").write_text('{"saved": ["Precious"]}')
+        self.assertIn("damaged", json.loads(self.ask("GET", "/api/state")[1]))
+        self.assertEqual(self.save(A={})[0].status, 200)
+        self.assertEqual(self.saved(), {"A": {}})
+        self.assertEqual(len([*self.data.glob("faces-damaged-*.json")]), 1)
 
     def test_looking_changes_nothing(self):
         for path in ("/api/setup/key", "/api/setup/check", "/api/setup/test", "/api/export"):
             self.assertEqual(self.ask("GET", path)[0].status, 404, path)
-        self.assertFalse(self.data.exists())
+        self.assertEqual({p.name for p in self.data.iterdir()}, {"browser_key", "lock"})
 
     def test_setup_from_start_to_finish(self):
         self.install(java=False, key=False)
@@ -239,13 +300,63 @@ class Requests(Computer):
         self.assertEqual((answer.status, json.loads(text)["items"]["sdk"]["state"]), (200, "ok"))
         answer, text = self.post("/api/setup/key", {})
         self.assertTrue(json.loads(text)["ready"])
-        self.assertNotIn((self.data / toolkit.KEY_NAME).read_bytes()[60:90].hex().encode(), text)
+        from cryptography.hazmat.primitives.serialization import load_der_private_key
+        der = (self.data / toolkit.KEY_NAME).read_bytes()
+        prime = load_der_private_key(der, None).private_numbers().p.to_bytes(256, "big")
+        self.assertIn(prime, der)
+        for secret in (prime[:24], prime[:24].hex().encode(), base64.b64encode(prime[:24])):
+            self.assertNotIn(secret, text)
+
+    def save(self, remove=(), **faces):
+        return self.post("/api/state", dict(watch="fenix7x", clock="12", design={"name": "Open"}, set=faces, remove=list(remove)))
+
+    def saved(self):
+        return json.loads(self.ask("GET", "/api/state")[1])["saved"]
+
+    def test_windows_keep_each_others_faces(self):
+        self.save(A={"n": 1}, Newer={"layout": "hexagon"})
+        self.save(B={"n": 2})
+        self.save(remove=["A"])
+        self.assertEqual(self.saved(), dict(Newer={"layout": "hexagon"}, B={"n": 2}))
+
+    def test_two_servers_saving_at_once(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import server\n"
+                "for i in range(40): server.save_state(dict(design={}, set={sys.argv[2] + str(i): {}}, remove=[]))")
+        builder = str(Path(server.__file__).parent)
+        for run in [subprocess.Popen([sys.executable, "-c", code, builder, name]) for name in "XYZ"]:
+            self.assertEqual(run.wait(), 0)
+        self.assertEqual(len(self.saved()), 120)
+
+    def test_odd_text_does_not_stop_saving(self):
+        self.assertEqual(self.save(Half={"name": "\ud83d"}, Zoë={})[0].status, 200)
+        self.assertEqual(self.save(B={})[0].status, 200)
+        self.assertEqual({*self.saved()}, {"Half", "Zoë", "B"})
+        self.assertEqual([*self.data.glob("*.tmp")], [])
+        for raw in (b'{"design": {"a": NaN}, "set": {}, "remove": []}', b'{"design":' + b'{"a":' * 90000):
+            connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+            connection.request("POST", "/api/state", raw, {"Host": f"localhost:{self.port}", "Cookie": self.cookie,
+                                                          "X-Token": server.TOKEN, "Content-Type": "application/json"})
+            self.assertEqual(connection.getresponse().status, 400)
+
+    def test_nothing_else_can_answer_for_localhost(self):
+        ours = server.listen(0)
+        self.addCleanup(ours.server_close)
+        port = ours.server_address[1]
+        with self.assertRaises(OSError) as caught:
+            server.listen(port)
+        self.assertTrue(server.taken(caught.exception))
+        with socket.socket(socket.AF_INET6) as other:
+            other.bind(("::1", 0))
+            other.listen()
+            with self.assertRaises(OSError):
+                server.listen(other.getsockname()[1])
 
     def test_damaged_designs_file_is_kept(self):
-        self.data.mkdir(parents=True)
         (self.data / "faces.json").write_text('{"saved": {"Precious"')
         for _ in range(2):
-            self.assertEqual(self.post("/api/state", dict(design={}))[0].status, 200)
+            answer = json.loads(self.ask("GET", "/api/state")[1])
+            self.assertEqual("damaged" in answer, not [*self.data.glob("faces-damaged-*.json")])
+            self.assertEqual(self.save()[0].status, 200)
         kept = [*self.data.glob("faces-damaged-*.json")]
         self.assertEqual([k.read_text() for k in kept], ['{"saved": {"Precious"'])
 
@@ -259,7 +370,8 @@ class Requests(Computer):
     def test_odd_requests(self):
         for path, body, status in (("/api/setup", dict(item="java", path=5), 400), ("/api/setup", dict(item=[], path="/"), 400),
                                    ("/api/setup", [], 400), ("/api/nope", {}, 404), ("/api/setup/nope", {}, 404),
-                                   ("/api/export", dict(watch="x"), 400), ("/api/state", dict(design=1), 400)):
+                                   ("/api/export", dict(watch="x"), 400), ("/api/state", dict(design=1), 400), ("/api/state", dict(design={}), 400),
+                                   ("/api/state", dict(design={}, set={}, remove=[1]), 400)):
             self.assertEqual(self.post(path, body)[0].status, status, (path, body))
         self.assertEqual(self.ask("GET", "/../../developer_key.der")[0].status, 404)
 

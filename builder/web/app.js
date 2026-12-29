@@ -5,7 +5,7 @@ import { post } from "/api.js";
 import { drawFace } from "/preview.js";
 import { boxes, clamp, movable, outer, positionOf, problems, snap } from "/geometry.js";
 import { memoryUse } from "/memory.js";
-import { EVENTS, initial, inLayout, persisted, refusal, shown, source, update, WAKE_FRAME_MS, watchOf } from "/state.js";
+import { EVENTS, initial, inLayout, openable, refusal, replaces, shown, source, toSave, update, WAKE_FRAME_MS, watchOf } from "/state.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -38,38 +38,72 @@ await Promise.all(["16px FaceText", "600 16px Rajdhani"].map((f) => document.fon
   .concat(document.fonts.load("16px FaceIcons", "\ue2a8")));
 
 const test = new URLSearchParams(location.search).get("data");
+let damaged = null;  // the folder of a designs file that could not be read
 let state = test === null ? initial(catalog, await remembered()) : (await import("/fixtures.js")).fixture(catalog, test);
 
-/** What was saved last time. Faces live in a file the builder keeps, so every browser and the app share them. */
+// ---- saving ----
+// Faces live in a file the builder keeps, so every browser and the app share them.
+
+let known = state.saved;  // the faces in the file, as far as this window knows
+let saving = null, unsaved = false;
+let sending = Promise.resolve();
+
 async function remembered() {
-  const file = await (await fetch("/api/state")).json();
+  let file = await (await fetch("/api/state")).json();
+  if (file?.damaged) [damaged, file] = [file.damaged, null];
   // The first version kept them in the browser: bring those over once.
   try {
     const old = JSON.parse(localStorage.getItem("watch-face-builder"));
-    if (!old) return file;
-    const merged = file ? { ...file, saved: { ...old.faces, ...file.saved } } : old;
-    if (await store(merged === old ? { ...old, saved: old.faces } : merged)) localStorage.removeItem("watch-face-builder");
+    if (!old?.design) return file;
+    const set = Object.fromEntries(Object.entries(old.faces ?? {}).filter(([name]) => !file?.saved?.[name]));
+    const merged = { watch: old.watch, design: old.design, ...file, saved: { ...set, ...file?.saved } };
+    const answer = await post("/api/state", { ...merged, set, remove: [] });
+    if (answer.ok) localStorage.removeItem("watch-face-builder");
     return merged;
   } catch {
     return file;
   }
 }
-async function store(value) {
-  const response = await post("/api/state", value, { keepalive: true }).catch(() => null);
-  return !!response?.ok;
-}
-let saving = null;
 function saveSoon() {
   clearTimeout(saving);
   saving = setTimeout(saveNow, 250);
 }
+/** One at a time, so an older save can't land after a newer one. */
 function saveNow() {
   if (saving === null) return;
   clearTimeout(saving);
   saving = null;
-  store(persisted(state));
+  sending = sending.then(() => sendChanges());
 }
-addEventListener("pagehide", saveNow);
+async function sendChanges(options) {
+  const sent = state.saved;
+  let why = "Open the app again, then reload this page.";
+  try {
+    const answer = await post("/api/state", toSave(state, known), options), { error } = await answer.json();
+    if (answer.ok) {
+      known = sent;
+      if (unsaved) send("job.dismiss");
+      unsaved = false;
+      return;
+    }
+    why = error;
+  } catch { /* the server has stopped */ }
+  if (!unsaved) send("job.fail", { message: `Your changes aren't being saved\n${why}` });
+  unsaved = true;
+}
+addEventListener("pagehide", () => {
+  if (saving !== null) sendChanges({ keepalive: true });  // no time to wait for a turn
+  clearTimeout(saving);
+  saving = null;
+});
+// Another window may have added or removed faces while this one was in the background.
+addEventListener("focus", async () => {
+  if (test !== null || saving !== null || unsaved) return;
+  const file = await fetch("/api/state").then((r) => r.json()).catch(() => null);
+  if (!file?.saved || saving !== null || known !== state.saved) return;
+  send("saved.sync", { saved: openable(catalog, file.saved) });
+  known = state.saved;
+});
 
 /** Every change to the app goes through here. */
 function send(type, detail = {}) {
@@ -140,18 +174,23 @@ function renderBar() {
 }
 
 function renderNotice() {
-  const { phase, action, file, message, setup } = state.job, notice = $("notice");
+  const { phase, action, file, message, setup, design, replaced } = state.job, notice = $("notice");
+  const choice = (textContent, ...event) => el("button", { type: "button", className: "link", textContent, onclick: () => send(...event) });
   notice.hidden = phase === "idle" || phase === "building";
   if (notice.hidden) return;
   notice.className = `notice ${phase}`;
   const [first, ...rest] = (message ?? "").split("\n");
   notice.replaceChildren(
-    ...(phase === "failed" ? [el("strong", { textContent: first }), ...(rest.length ? [el("pre", { textContent: rest.join("\n") })] : [])]
+    ...(phase === "removed" ? [el("strong", { textContent: `Removed ${design.name}` })]
+      : phase === "left" ? [el("strong", { textContent: `${design.name.trim() || "The last design"} wasn't saved` })] : phase === "failed" ? [el("strong", { textContent: first }), ...(rest.length ? [el("pre", { textContent: rest.join("\n") })] : [])]
       : action === "simulate" ? [el("strong", { textContent: "Loaded in Garmin's simulator" })]
         : [el("strong", { textContent: `${file} is in your downloads` }), el("ol", {},
           el("li", { textContent: /Mac/.test(navigator.userAgent) ? "Plug in the watch and open OpenMTP." : "Plug in the watch and open it in your file manager." }),
-          el("li", { textContent: "Copy the file into GARMIN/APPS on the watch." }),
+          el("li", { textContent: "Copy the file into GARMIN/APPS on the watch. Delete any older copy of this face there." }),
           el("li", { textContent: "Unplug it, then choose the face on the watch." }))]),
+    ...(phase === "removed" ? [choice("Put it back", "saved.keep", { design })] : []),
+    ...(phase === "left" ? [choice("Save it", "saved.keep", { design })] : []),
+    ...(replaced ? [choice(`Keep the earlier ${replaced.name} too`, "saved.keep", { design: replaced })] : []),
     ...(setup ? [el("a", { className: "link", href: "/setup", textContent: "Open setup" })] : []),
     el("button", { type: "button", className: "link", textContent: "Close", onclick: () => send("job.dismiss") }));
 }
@@ -176,10 +215,11 @@ async function run(action) {
     const link = el("a", { href: URL.createObjectURL(await response.blob()), download: file });
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    const replaced = replaces(state, design);
     send("saved.add", { design });
-    send("job.done", { file });
+    send("job.done", { file, replaced });
   } catch (e) {
-    send("job.fail", { message: e instanceof TypeError ? "The builder has stopped\nStart it again in your terminal, then retry." : e.message });
+    send("job.fail", { message: e instanceof TypeError ? "The app has stopped\nOpen it again, then retry." : e.message });
   }
 }
 
@@ -251,7 +291,7 @@ function fillMenu(select, name) {
     }));
   }
   select.value = design.slots[name];
-  select.title = catalog.metrics[design.slots[name]].label;
+  select.title = catalog.metrics[design.slots[name]].note ?? catalog.metrics[design.slots[name]].label;
 }
 const menu = (name) => el("select", { onchange: (e) => send("slot.set", { name, metric: e.target.value }) });
 
@@ -484,7 +524,9 @@ function renderSwitches() {
 
 // ---- events ----
 
-for (const [family, options] of Object.entries(Object.groupBy(catalog.watches, (w) => w.name.split(" ")[0]))) {
+const families = {};
+for (const w of catalog.watches) (families[w.name.split(" ")[0]] ??= []).push(w);
+for (const [family, options] of Object.entries(families)) {
   const parent = options.length > 1 ? $("watch").appendChild(el("optgroup", { label: family })) : $("watch");
   parent.append(...options.map((w) => el("option", { value: w.id, textContent: w.name })));
 }
@@ -509,13 +551,14 @@ addEventListener("keydown", (e) => {
     send(e.shiftKey ? "redo" : "undo");
   } else if (e.key === "Escape") {
     if (state.tool.drag) send("drag.cancel");
-    else if (state.job.phase === "done" || state.job.phase === "failed") send("job.dismiss");
+    else if (!["idle", "building"].includes(state.job.phase)) send("job.dismiss");
     else if (state.palette) send("palette.toggle", { key: state.palette });
     else if (state.tool.mode === "arrange") send("tool.set", { mode: "data" });
   }
 });
 
 render(null);
+if (damaged) send("job.fail", { message: `Your saved faces couldn't be read\nThe damaged file is kept in ${damaged}. New faces go in a fresh one.` });
 // On the next frame, because moving the callouts changes the sizes being observed.
 new ResizeObserver(() => requestAnimationFrame(() => { renderDial(); paint(); })).observe(document.querySelector(".stage"));
 setInterval(() => { if (state.screen.mode !== "waking" && !document.hidden) paint(); }, 1000);

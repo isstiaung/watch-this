@@ -45,11 +45,12 @@ const ORDER = Object.keys(ITEMS);
 
 // view: the server's last answer. busy: the one request in progress, if any.
 // untested: something was missing or changed on this visit, so make a test face before leaving.
-const state = { view: null, busy: null, untested: false };
+const state = { view: null, busy: null, untested: false, asked: 0 };
 
 async function ask(busy, path, body) {
   if (state.busy) return null;
   state.busy = busy;
+  state.asked++;
   render();
   try {
     const response = path === null ? await fetch("/api/setup") : await post(path, body);
@@ -66,6 +67,15 @@ async function ask(busy, path, body) {
     state.busy = null;
     render();
   }
+}
+
+/** Check without disabling anything, so a click that brings someone back to the page still counts. */
+async function lookAgain() {
+  const { asked } = state;
+  const answer = await post("/api/setup/check").then((r) => r.json()).catch(() => null);
+  if (!answer?.items || asked !== state.asked) return;  // something was pressed meanwhile, so this is old news
+  state.view = answer;
+  render();
 }
 
 /** Build one thing's row once; its update() changes only what differs, so typing isn't interrupted. */
@@ -110,7 +120,7 @@ function row(name) {
     steps.hidden = !help.steps.length;
     actions.replaceChildren(
       ...(help.link ? [el("a", { className: "button", href: help.link[1], target: "_blank", rel: "noreferrer", textContent: help.link[0] })] : []),
-      ...(help.make && now.state === "missing" ? [el("button", { type: "button", className: "button", textContent: "Make my key", onclick: async () => say(await ask(name, "/api/setup/key")) })] : []));
+      ...(help.make ? [el("button", { type: "button", className: "button", textContent: now.state === "missing" ? "Make my key" : "Make a new key", onclick: async () => say(await ask(name, "/api/setup/key")) })] : []));
     actions.hidden = !actions.children.length;
     found.replaceChildren(...now.found.filter((f) => f.ok && f.path !== now.path).map((f) => el("li", {},
       el("div", {}, el("p", { textContent: f.detail }), el("p", { className: "path", textContent: f.path })),
@@ -147,7 +157,7 @@ $("start").onclick = async () => {
 };
 // People leave to install something and come back: look again by itself.
 addEventListener("focus", () => {
-  if (state.view && ORDER.some((n) => state.view.items[n].state !== "ok")) ask("check", "/api/setup/check");
+  if (state.view && !state.busy && !state.view.ready) lookAgain();
 });
 
 $("progress").innerHTML = await (await fetch("/logo.svg")).text();

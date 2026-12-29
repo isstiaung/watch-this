@@ -9,6 +9,7 @@ final class Builder: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDo
     private var window: NSWindow!
     private let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
     private let server = Process()
+    private var said = ""  // the end of what the server wrote to its error output
     private let lifeline = Pipe()  // the server stops when this closes
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -46,9 +47,14 @@ final class Builder: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDo
             handle.readabilityHandler = nil
             DispatchQueue.main.async { self?.web.load(URLRequest(url: url)) }
         }
+        // Read errors as they come: a full pipe would freeze the server.
+        errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let text = String(decoding: handle.availableData, as: UTF8.self)
+            DispatchQueue.main.async { self?.said = String(((self?.said ?? "") + text).suffix(4000)) }
+        }
         server.terminationHandler = { [weak self] _ in
-            let why = String(decoding: errors.fileHandleForReading.availableData, as: UTF8.self)
-            DispatchQueue.main.async { self?.fail(why.split(separator: "\n").last.map(String.init) ?? "The builder stopped.") }
+            // A moment for the last of the error to arrive.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.fail(self?.said.split(separator: "\n").last.map(String.init) ?? "The builder stopped.") }
         }
         do { try server.run() } catch {
             fail("The builder isn't at \(folder). If you moved the project, run builder/app/build.sh there again.")

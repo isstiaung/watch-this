@@ -4,14 +4,18 @@ Each is looked for in its usual places. A path someone chose in the setup screen
 is kept in settings.json and wins. Java and the SDK only count as working once
 they have been run.
 """
+import contextlib
+import functools
 import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -65,13 +69,57 @@ def read_json(path):
 def save_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     # Written beside the old file and swapped in, so a crash cannot leave half a file.
-    draft = path.with_suffix(f".{threading.get_ident()}.tmp")
-    draft.write_text(json.dumps(value, indent=1, ensure_ascii=False), encoding="utf-8")
+    draft = path.with_suffix(f".{os.getpid()}-{threading.get_ident()}.tmp")
+    draft.write_text(json.dumps(value, indent=1), encoding="utf-8")
     draft.replace(path)
 
 
+@contextlib.contextmanager
+def only_one():
+    """Hold this while changing a saved file: the app and a browser each run their own server."""
+    data_dir().mkdir(parents=True, exist_ok=True)
+    with open(data_dir() / "lock", "a+b") as file:
+        if SYSTEM == "windows":
+            import msvcrt
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX)  # let go when the file closes
+            yield
+
+
+def _create(path, content):
+    """Write a new file only this person can read. Fails if there is one already."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    file = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(file, "wb") as out:
+        out.write(content)
+
+
+def browser_key():
+    """What a browser must present before we answer it. Other people's accounts on this computer can reach
+    our port, but they can't read this file."""
+    return _browser_key(data_dir() / "browser_key")
+
+
+@functools.lru_cache
+def _browser_key(path):
+    with only_one():
+        if path.exists() and len(path.read_text().strip()) < 32:
+            path.unlink()  # cut short by a crash; an empty key would let anyone in
+        if not path.exists():
+            _create(path, secrets.token_urlsafe(24).encode())
+        return path.read_text().strip()
+
 def settings():
-    return read_json(data_dir() / "settings.json") or {}
+    saved = read_json(data_dir() / "settings.json") or {}
+    return {item: path for item, path in saved.items() if item in CHOOSABLE and isinstance(path, str)}
 
 
 def run(args, timeout=20):
@@ -279,6 +327,12 @@ def status():
         return _status or refresh()
 
 
+def trouble():
+    """What isn't working, in a sentence, or None."""
+    return next((f"{NAMES[item]}: {found['detail'] or 'not found on this computer'}"
+                 for item, found in status().items() if found["state"] != "ok"), None)
+
+
 def ready():
     return all(i["state"] == "ok" for i in status().values())
 
@@ -307,38 +361,41 @@ def choose(item, typed):
     if item not in CHOOSABLE:
         raise ToolError("That can't be changed.")
     with _lock:
-        now = settings()
-        now.pop(item, None)
-        if typed:
-            path = from_typed(item, typed)
-            if item == "java":
-                try_java(path)
-            elif item == "sdk":
-                try_sdk(path, need("java"))
-            else:
-                try_key(path)
-            now[item] = str(path)
-        save_json(data_dir() / "settings.json", now)
+        path = from_typed(item, typed) if typed else None
+        if path:
+            {"java": try_java, "sdk": lambda p: try_sdk(p, need("java")), "key": try_key}[item](path)
+        with only_one():
+            now = settings()
+            now.pop(item, None)
+            save_json(data_dir() / "settings.json", {**now, item: str(path)} if path else now)
         return refresh()
 
 
 def make_key():
-    """Make a signing key that only this person can read. Never replaces one."""
+    """Make a signing key that only this person can read. A file that isn't a working key is moved aside, not replaced."""
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
     with _lock:
         if status()["key"]["state"] == "ok":
             raise ToolError("You already have a signing key.")
         path = data_dir() / KEY_NAME
-        path.parent.mkdir(parents=True, exist_ok=True)
         der = rsa.generate_private_key(65537, 4096).private_bytes(
             serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-        try:
-            file = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-        except FileExistsError:
-            raise ToolError(f"There's already a file at {path}, and it isn't a working key. Move it away, then try again.") from None
-        with os.fdopen(file, "wb") as out:
-            out.write(der)
+        with only_one():
+            # Another window may have made one while we waited.
+            with contextlib.suppress(ToolError):
+                try_key(path)
+                return refresh()
+            if path.exists():
+                path.rename(path.with_name(f"developer_key-damaged-{time.strftime('%Y%m%d-%H%M%S')}.der"))
+            # Finished under another name first, so a crash can't leave half a key.
+            draft = path.with_suffix(".tmp")
+            draft.unlink(missing_ok=True)
+            _create(draft, der)
+            draft.rename(path)
+            now = settings()
+            if now.pop("key", None):  # the one chosen before is what's broken
+                save_json(data_dir() / "settings.json", now)
         return refresh()
 
 
@@ -364,7 +421,9 @@ def browse(item):
                       f"$d=New-Object System.Windows.Forms.{kind}; $d.{label}='{title}'; "
                       "$o=New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; "
                       f"if($d.ShowDialog($o) -eq 'OK'){{$d.{value}}}")
-            args = ["powershell", "-NoProfile", "-STA", "-Command", script]
+            # In full, or Windows would first look for one in the folder we were started from.
+            shell = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+            args = [shell, "-NoProfile", "-STA", "-Command", script]
         try:
             return run(args, timeout=600).stdout.strip() or None
         except (OSError, subprocess.SubprocessError):

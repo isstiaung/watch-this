@@ -240,7 +240,8 @@ def write_project(design, watch, out):
 
 
 def file_name(design):
-    return re.sub(r"[^A-Za-z0-9]", "", design["name"]) + ".prg"
+    """A different file for every name: two faces with one file name would replace each other on the watch."""
+    return design["name"].replace(" ", "_") + ".prg"
 
 
 def export(design, watch_id):
