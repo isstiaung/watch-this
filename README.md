@@ -34,7 +34,7 @@ It opens in your browser. The first time, a setup screen looks for what it needs
 - **Garmin's SDK and watch files.** You download these from Garmin yourself, because their licence doesn't let me include them.
 - **A signing key.** Every face is signed with one. The setup screen makes yours. Keep it, and don't share it.
 
-I've only used this on a Mac. On Windows, the setup code passes its tests on GitHub's machines, but nobody has made a real face there yet.
+I've only used this on a Mac. It's written to run on Windows too, but nobody has tried it there yet.
 
 On a Mac, `builder/app/build.sh` also makes an app that opens in its own window. It needs Xcode's command line tools, and only works on the Mac that built it.
 
