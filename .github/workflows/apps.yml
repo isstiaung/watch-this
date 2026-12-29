@@ -23,7 +23,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - run: python -m pip install --only-binary=:all: "$(grep -i '^pillow==' tools/requirements.txt)" # the logo; cryptography has no Intel build
+      - name: Pillow, which draws the logo
+        # cryptography isn't needed to build, and has no Intel version
+        run: python -m pip install "$(grep '^pillow==' tools/requirements.txt)"
       - run: PYTHON=python builder/app/build.sh out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
