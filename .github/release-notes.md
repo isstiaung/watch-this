@@ -1,5 +1,17 @@
 Design a watch face for your Garmin, then put it on your wrist. Everything runs on your own computer.
 
+**New in 0.2.0**
+
+- **Install without a cable,** through Garmin's store, where only you can see the face.
+- **Faces that react:** change colour with stress, heart rate, steps or the time, or dim at night.
+- **More to show:** weather, chance of rain, wind, sunrise and sunset, a second time zone and a countdown.
+- **Your own picture or logo** on the dial, and four digit styles.
+- **Design with AI, if you like:** everything still works by hand, privately, on your own computer. Or connect Claude, ChatGPT or another AI app on your computer, and describe the face you want. I've used it with the Claude app on a Mac, and not yet with the others, so please say what breaks.
+- **Share a face** as a small file that a friend can open and change.
+- Two new faces to start from, Platform One and Neon Bazaar.
+
+To update, download the new version and replace the old one. Your saved faces stay.
+
 | Your computer | File |
 |---|---|
 | Mac with Apple silicon, macOS 14 or newer | `Watch-This-mac.dmg` |

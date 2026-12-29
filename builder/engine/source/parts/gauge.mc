@@ -20,6 +20,6 @@ module Gauge {
         }
         Draw.ink(dc, Draw.valueColour(metrics, id));
         dc.drawText(x, y, Draw.valueFont, metrics.text(id), Draw.MIDDLE);
-        Draw.icon(dc, id, x - Cfg.ICON / 2, y + Cfg.GAUGE_R - Draw.px(1), false);
+        Draw.icon(dc, metrics, id, x - Cfg.ICON / 2, y + Cfg.GAUGE_R - Draw.px(1), false);
     }
 }

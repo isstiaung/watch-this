@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Set up {{name}}</title>
+<link rel="preload" href="/fonts/semibold.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="/fonts/text.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="modulepreload" href="/api.js">
+<link rel="modulepreload" href="/setup-state.js">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/setup.css">
 <link rel="icon" href="/icon.png">
@@ -20,8 +24,8 @@
   <ol id="items"></ol>
   <footer>
     <p id="result" class="result" role="alert"></p>
-    <button type="button" id="check" class="button">Check again</button>
-    <button type="button" id="start" class="button primary" disabled>Make a test face and start</button>
+    <button type="button" id="check" class="button" data-widest="Check again">Check again</button>
+    <button type="button" id="start" class="button primary" data-widest="Make a test face and start" disabled>Make a test face and start</button>
   </footer>
 </main>
 <script type="module" src="/setup.js"></script>

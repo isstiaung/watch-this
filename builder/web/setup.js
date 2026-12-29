@@ -1,7 +1,8 @@
 // The setup screen: what's on this computer, what's missing, and how to get it.
-// The server does all the looking and testing (toolkit.py). This page shows its answer.
+// The server does all the looking and testing (toolkit.py), and setup-state.js holds what can happen here.
 
 import { get, post } from "/api.js";
+import { EVENTS, missing, ORDER, phase, start, update } from "/setup-state.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -41,41 +42,36 @@ const ITEMS = {
     get: () => ({ make: true, steps: [] }),
   },
 };
-const ORDER = Object.keys(ITEMS);
 
-// view: the server's last answer. busy: the one request in progress, if any.
-// untested: something was missing or changed on this visit, so make a test face before leaving.
-const state = { view: null, busy: null, untested: false, asked: 0 };
+let state = start();
+function send(type, detail = {}) {
+  const before = state;
+  state = update(state, { type, ...detail });
+  if (state !== before) render();
+  return state;
+}
+// For the console, tests and agents, like `builder` on the main page.
+window.setup = { get state() { return state; }, get phase() { return phase(state); }, send, events: EVENTS };
 
-async function ask(busy, path, body) {
-  if (state.busy) return null;
-  state.busy = busy;
-  state.asked++;
-  render();
+/** Do one thing at a time. Resolves to the server's answer, or null if it went wrong or something else is going on. */
+async function ask(on, path, body) {
+  if (state.work) return null;
+  send("work.start", { on });
   try {
-    const response = path === null ? await get("/api/setup") : await post(path, body);
-    const answer = await response.json();
+    const response = path === null ? await get("/api/setup") : await post(path, body), answer = await response.json();
     if (!response.ok) throw new Error(answer.error);
-    if (answer.items) {
-      state.view = answer;
-      state.untested ||= !answer.ready || path === "/api/setup";
-    }
+    send("work.done", { view: answer.items && answer, chosen: path === "/api/setup" });
     return answer;
   } catch (e) {
-    return { error: e instanceof TypeError ? "The app has stopped. Start it again, and carry on in the page it opens." : e.message };
-  } finally {
-    state.busy = null;
-    render();
+    send("work.fail", { message: e instanceof TypeError ? "The app has stopped. Start it again, and carry on in the page it opens." : e.message });
+    return null;
   }
 }
 
 /** Check without disabling anything, so a click that brings someone back to the page still counts. */
 async function lookAgain() {
-  const { asked } = state;
-  const answer = await post("/api/setup/check").then((r) => r.json()).catch(() => null);
-  if (!answer?.items || asked !== state.asked) return;  // something was pressed meanwhile, so this is old news
-  state.view = answer;
-  render();
+  const { turn } = state, view = await post("/api/setup/check").then((r) => r.json()).catch(() => null);
+  if (view?.items) send("look.done", { view, turn });
 }
 
 /** Build one thing's row once; its update() changes only what differs, so typing isn't interrupted. */
@@ -84,16 +80,15 @@ function row(name) {
   const mark = el("span", { className: "mark" }), detail = el("p", { className: "detail" }), path = el("p", { className: "path" });
   const steps = el("ol", { className: "steps" }), actions = el("div", { className: "do" }), wrong = el("p", { className: "wrong", role: "alert" });
   const node = el("li", { className: "item" }, mark, el("div", {}, el("h2", { textContent: about.title }), detail, path, actions, steps));
-  const say = (answer) => { wrong.textContent = answer?.error ?? ""; return !answer?.error; };
   const use = async (value) => {
-    if (say(await ask(name, "/api/setup", { item: name, path: value }))) { other.open = false; input.value = ""; }
+    if (await ask(name, "/api/setup", { item: name, path: value })) { other.open = false; input.value = ""; }
   };
 
   const input = el("input", { type: "text", id: `path-${name}`, autocomplete: "off", spellcheck: false });
   const found = el("ul", { className: "found" }), auto = el("button", { type: "button", className: "link", textContent: "Find it automatically", onclick: () => use(null) });
   const browse = el("button", { type: "button", className: "button", textContent: "Browse", onclick: async () => {
     const answer = await ask(name, "/api/setup/browse", { item: name });
-    if (say(answer) && answer?.path) input.value = answer.path;
+    if (answer?.path) input.value = answer.path;
   } });
   const summary = el("summary"), other = el("details", { className: "other" }, summary, found,
     el("form", { onsubmit: (e) => { e.preventDefault(); use(input.value); } },
@@ -111,7 +106,7 @@ function row(name) {
     summary.textContent = ok ? "Use a different one" : name === "key" ? "I already have one" : "It's already on this computer";
     browse.hidden = system === "linux";
     auto.hidden = !now.chosen;
-    for (const b of node.querySelectorAll("button")) b.disabled = !!state.busy;
+    wrong.textContent = state.wrong?.on === name ? state.wrong.message : "";
     const next = JSON.stringify([now, name === "sdk" && state.view.items.java.state]);
     if (next === shape) return;
     shape = next;
@@ -120,46 +115,45 @@ function row(name) {
     steps.hidden = !help.steps.length;
     actions.replaceChildren(
       ...(help.link ? [el("a", { className: "button", href: help.link[1], target: "_blank", rel: "noreferrer", textContent: help.link[0] })] : []),
-      ...(help.make ? [el("button", { type: "button", className: "button", textContent: now.state === "missing" ? "Make my key" : "Make a new key", onclick: async () => say(await ask(name, "/api/setup/key")) })] : []));
+      ...(help.make ? [el("button", { type: "button", className: "button", textContent: now.state === "missing" ? "Make my key" : "Make a new key", onclick: () => ask(name, "/api/setup/key") })] : []));
     actions.hidden = !actions.children.length;
     found.replaceChildren(...now.found.filter((f) => f.ok && f.path !== now.path).map((f) => el("li", {},
       el("div", {}, el("p", { textContent: f.detail }), el("p", { className: "path", textContent: f.path })),
       el("button", { type: "button", className: "button", textContent: "Use this", ariaLabel: `Use ${f.detail} at ${f.path}`, onclick: () => use(f.path) }))));
   };
+  node.wait = () => { for (const b of node.querySelectorAll("button")) b.disabled = !!state.work; };
   return node;
 }
 
 const rows = Object.fromEntries(ORDER.map((name) => [name, row(name)]));
 
+const LEFT = ["", "One thing", "Two things", "Three things", "Four things"];
 function render() {
-  if (!state.view) return;
-  const { items } = state.view, working = ORDER.filter((n) => items[n].state === "ok"), all = working.length === ORDER.length;
+  const { view, work, wrong, untested } = state, now = phase(state);
+  if (now === "looking") return;
+  document.body.dataset.phase = now;
+  $("summary").textContent = { stuck: wrong?.message, missing: view && `${LEFT[missing(view).length]} left to sort out.`, ready: "Everything is here." }[now];
+  $("check").textContent = work === "check" ? "Checking…" : "Check again";
+  $("check").disabled = !!work;
+  $("start").disabled = now !== "ready" || !!work;
+  if (now === "stuck") return;
   if (!$("items").children.length) $("items").append(...ORDER.map((n) => rows[n]));
-  ORDER.forEach((n) => rows[n].update());
+  for (const n of ORDER) { rows[n].update(); rows[n].wait(); }
   const segments = [...$("progress").querySelectorAll("path")];
-  segments.forEach((s, i) => s.classList.toggle("on", items[ORDER[i >> 1]]?.state === "ok"));
-  $("progress").classList.toggle("done", all);
-  const left = ORDER.length - working.length, number = ["", "One thing", "Two things", "Three things", "Four things"];
-  $("summary").textContent = all ? "Everything is here." : `${number[left]} left to sort out.`;
-  $("start").textContent = state.busy === "test" ? "Making a test face…" : state.untested ? "Make a test face and start" : "Back to your face";
-  $("start").disabled = !all || !!state.busy;
-  $("check").textContent = state.busy === "check" ? "Checking…" : "Check again";
-  $("check").disabled = !!state.busy;
+  segments.forEach((s, i) => s.classList.toggle("on", view.items[ORDER[i >> 1]]?.state === "ok"));
+  $("progress").classList.toggle("done", now === "ready");
+  $("start").textContent = work === "test" ? "Making a test face…" : untested ? "Make a test face and start" : "Back to your face";
+  $("result").textContent = wrong?.on === "check" ? wrong.message : wrong?.on === "test" ? `The test face didn't work.\n${wrong.message}` : "";
 }
 
-$("check").onclick = async () => { $("result").textContent = (await ask("check", "/api/setup/check"))?.error ?? ""; };
+$("check").onclick = () => ask("check", "/api/setup/check");
 $("start").onclick = async () => {
-  if (!state.untested) { location.href = "/"; return; }
-  $("result").textContent = "";
-  const answer = await ask("test", "/api/setup/test");
-  if (answer?.error) $("result").textContent = `The test face didn't work.\n${answer.error}`;
-  else if (answer?.ready) location.href = "/";
+  if (!state.untested || (await ask("test", "/api/setup/test"))?.ready) location.href = "/";
 };
 // People leave to install something and come back: look again by itself.
 addEventListener("focus", () => {
-  if (state.view && !state.busy && !state.view.ready) lookAgain();
+  if (phase(state) === "missing" && !state.work) lookAgain();
 });
 
 $("progress").innerHTML = await (await fetch("/logo.svg")).text();
-const first = await ask("check", null);
-if (first?.error) $("summary").textContent = first.error;
+await ask("check", null);

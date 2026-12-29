@@ -1,7 +1,8 @@
 // Draws a design the way the watch engine in engine/source does. Each function
 // here matches one file or function there; change both together.
 
-import { layoutPixels, scale as toPixels } from "./geometry.js";
+import { layoutPixels, pictureBox, scale as toPixels } from "./geometry.js";
+import { pretend, recolour } from "./rules.js";
 import { WAKE_FRAMES } from "./state.js";
 
 const DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
@@ -11,22 +12,32 @@ const SPOKES = 24;
 const BARS = 40;
 const DARK = 1444;
 const SETTLE = 4;
-const GOALS = { steps: 10000, floors: 10, active: 150 };
+// digits/dots.mc: each digit's rows from the top, one character a row, "0" plus five bits.
+const DOTS = [">ACEIA>", "4<4444>", ">A1248O", "O2421A>", "26:BO22", "O@N11A>", "68@NAA>", "O124888", ">AA>AA>", ">AA?12<"];
+const ALWAYS = ["battery", "zone", "countdown"];  // these never lack a reading
+
+/** Metrics.mc's daysLeft(). */
+function daysLeft(until, now) {
+  const end = until ? Date.parse(until) : Date.UTC(now.getFullYear() + 1, 0, 1);
+  return Math.min(999, Math.max(0, (end - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5));
+}
 
 /**
- * view: { design, watch, now, screen, clock, values }
- *   screen  { mode: "raised" | "waking" | "resting" | "low", left? }
+ * view: { design, watch, now, screen, clock, values, picture? }
+ *   screen  { mode: "raised" | "waking" | "resting" | "low" | "reacting", left?, rule? }
  *   values  "typical" | "longest" | "missing"
+ *   picture the design's picture as this watch shows it, once the server has made it
  * scale: canvas pixels per watch pixel.
  */
 export function drawFace(canvas, catalog, view, scale) {
-  const { design, watch, now, screen, clock, values } = view;
+  const { design, watch, screen, clock, values } = view;
+  const sets = screen.mode === "reacting" ? pretend(catalog, design.rules[screen.rule]) : {}, now = new Date(view.now);
+  if (sets.hour !== undefined) now.setHours(sets.hour);
   const S = watch.size, facts = catalog.sizes[S], L = layoutPixels(catalog, design, S);
   const side = Math.round(S * scale);
   if (canvas.width !== side) canvas.width = canvas.height = side;
   const g = canvas.getContext("2d");
   g.setTransform(scale, 0, 0, scale, 0, 0);
-  const C = Object.fromEntries(Object.entries({ ...catalog.fixed, ...design.colours }).map(([k, v]) => [k, "#" + v]));
   const fx = design.effects, wake = design.wake, left = screen.mode === "waking" ? screen.left : 0;
   const awake = screen.mode !== "resting", critical = screen.mode === "low", twelve = clock === "12";
   const px = (n) => toPixels(n, S), pen = (n) => Math.max(1, px(n)), half = (n) => Math.trunc(n / 2);
@@ -57,14 +68,26 @@ export function drawFace(canvas, catalog, view, scale) {
   };
   const width = (s, font) => { setFont(font); return g.measureText(s).width; };
 
-  // ---- readings ----
+  // ---- Metrics.mc ----
   const reading = (m) => {
     if (critical && m === "battery") return "4";
-    return values === "longest" ? catalog.metrics[m].widest : values === "missing" && m !== "battery" ? "--" : catalog.metrics[m].sample;
+    if (sets[m] !== undefined) return String(sets[m]);
+    if (values === "longest") return catalog.metrics[m].widest;
+    if (values === "missing" && !ALWAYS.includes(m)) return "--";
+    if (m === "countdown") return String(daysLeft(design.extras.until, now));
+    const said = m === "zone" ? new Date(now.getTime() + catalog.zones[design.extras.zone] * 1000).toJSON().slice(11, 16) : catalog.metrics[m].sample;
+    return twelve && said.includes(":") ? said.replace(/^\d+/, (h) => h % 12 || 12) : said;
   };
-  const number = (m) => (reading(m) === "--" ? 0 : Number(reading(m)));
-  const level = (m) => Math.min(1, number(m) / (GOALS[m] ?? 100));
-  const colourOf = (m) => (m === "battery" && number(m) <= 20 ? C.alert : C.value);
+  const amount = (m) => (!watch.metrics.includes(m) || reading(m) === "--" ? null : Number(reading(m)));
+  const number = (m) => amount(m) ?? 0;
+  const level = (m) => Math.min(1, number(m) / (catalog.metrics[m].goal ?? 100));
+
+  // ---- the generated Rules.mc ----
+  // Reactions to the time of day show only when asked for, or a face made late at night would look broken.
+  const { colours, numbers } = recolour(catalog, design, amount, sets.hour ?? null);
+  const C = Object.fromEntries(Object.entries({ ...catalog.fixed, ...colours }).map(([k, v]) => [k, "#" + v]));
+  const changed = (m) => (numbers[m] ? "#" + numbers[m] : null);
+  const colourOf = (m) => changed(m) ?? (m === "battery" && number(m) <= 20 ? C.alert : C.value);
 
   // ---- Wake.mc ----
   const dark = wake === "flicker" && left > 0 && (DARK >> left) & 1;
@@ -77,6 +100,10 @@ export function drawFace(canvas, catalog, view, scale) {
   if (!awake && watch.screen !== "mip") {
     style(true);
     return;
+  }
+  if (view.picture && design.picture) {
+    const { l, t, w, h } = pictureBox(design, watch);
+    g.drawImage(view.picture, l, t, w, h);
   }
   if (fx.ring || litTicks >= 0) minuteTrack();
   date();
@@ -127,13 +154,13 @@ export function drawFace(canvas, catalog, view, scale) {
       rect(x + w, top + px(3), px(2), h - 2 * px(3), c);
       rect(x + px(2), top + px(2), Math.max(1, Math.round(((w - 2 * px(2)) * n) / 100)), h - 2 * px(2), c);
     } else if (metric === "vo2") {
-      text("O2", x + half(L.icon), y, "label", C.main, "center");
+      text("O2", x + half(L.icon), y, "label", changed(metric) ?? C.main, "center");
     } else {
       g.font = `${L.icon}px FaceIcons`;
       g.textAlign = "left";
       g.textBaseline = "alphabetic";
-      g.fillStyle = metric === "heart" ? C.alert : C.main;
-      const glyph = catalog.metrics[metric].icon, b = g.measureText(glyph);
+      g.fillStyle = changed(metric) ?? (metric === "heart" ? C.alert : C.main);
+      const glyph = metric === "weather" && values === "missing" ? catalog.cloud : catalog.metrics[metric].icon, b = g.measureText(glyph);
       g.fillText(glyph,
         x + L.icon / 2 - (b.actualBoundingBoxRight - b.actualBoundingBoxLeft) / 2,
         y + (b.actualBoundingBoxAscent - b.actualBoundingBoxDescent) / 2);
@@ -180,7 +207,7 @@ export function drawFace(canvas, catalog, view, scale) {
   }
 
   // ---- Segments.mc ----
-  function digits(resting) {
+  function showing(resting) {
     let hour = now.getHours();
     const minute = now.getMinutes();
     if (twelve) hour = hour % 12 || 12;
@@ -193,7 +220,37 @@ export function drawFace(canvas, catalog, view, scale) {
     });
   }
 
-  function digit(x, y, n, c, mode) {
+  // ---- digits/ ----
+  function digit(...args) {
+    ({ bars: segments, tube: segments, blocks, dots })[design.digits](...args);
+  }
+
+  function blocks(x, y, n, c, mode) {
+    const { digit_w: w, digit_h: h } = L.time, thick = Math.trunc(w / 4), tall = half(h + thick);
+    for (const lit of mode === "ghosts" ? [0, 1] : [1]) {
+      for (let bit = 0; bit < 7; bit++) {
+        if (((SEGMENTS[n] >> bit) & 1) !== lit) continue;
+        const across = bit === 0 || bit === 3 || bit === 6, wide = across ? w : thick, high = across ? thick : tall;
+        const l = bit === 1 || bit === 2 ? x + w - thick : x;
+        const t = bit === 3 ? y + h - thick : bit === 6 ? y + half(h - thick) : bit === 2 || bit === 4 ? y + h - tall : y;
+        if (lit && mode !== "outline") rect(l, t, wide, high, c);
+        else { g.strokeStyle = lit ? c : C.ghost; g.lineWidth = 1; g.strokeRect(l + 0.5, t + 0.5, wide - 1, high - 1); }
+      }
+    }
+  }
+
+  function dots(x, y, n, c, mode) {
+    const across = Math.trunc(L.time.digit_w / 5), down = Math.trunc(L.time.digit_h / 7);
+    const r = Math.trunc((across * 2) / 5), small = r < 3 ? 1 : half(r);
+    x += half(L.time.digit_w - 4 * across);
+    y += half(L.time.digit_h - 6 * down);
+    for (let row = 0; row < 7; row++) for (let i = 0; i < 5; i++) {
+      const lights = ((DOTS[n].charCodeAt(row) - 48) >> (4 - i)) & 1;
+      if (lights || mode === "ghosts") disc(x + i * across, y + row * down, (lights && mode !== "outline" ? r : small) + 0.5, lights ? c : C.ghost);
+    }
+  }
+
+  function segments(x, y, n, c, mode) {
     const { digit_w: w, digit_h: h, seg_half: k } = L.time;
     const l = x + k, r = x + w - k, t = y + k, m = y + half(h), b = y + h - k;
     [[l, t, r, t], [r, t, r, m], [r, m, r, b], [l, b, r, b], [l, m, l, b], [l, t, l, m], [l, m, r, m]].forEach(([x1, y1, x2, y2], bit) => {
@@ -203,7 +260,8 @@ export function drawFace(canvas, catalog, view, scale) {
         ? [[x1 + 1, y1], [x1 + 1 + k, y1 - k], [x2 - 1 - k, y1 - k], [x2 - 1, y1], [x2 - 1 - k, y1 + k], [x1 + 1 + k, y1 + k]]
         : [[x1, y1 + 1], [x1 + k, y1 + 1 + k], [x1 + k, y2 - 1 - k], [x1, y2 - 1], [x1 - k, y2 - 1 - k], [x1 - k, y1 + 1 + k]];
       for (const p of pts) p[0] += Math.trunc((m - p[1]) / 9);
-      if (lights && mode !== "outline") fill(pts, c);
+      if (lights && mode !== "outline" && design.digits === "tube") { fill(pts, C.ghost); stroke(pts, c, pen(2)); }
+      else if (lights && mode !== "outline") fill(pts, c);
       else stroke(pts, lights ? c : C.ghost, 1);
     });
   }
@@ -212,7 +270,7 @@ export function drawFace(canvas, catalog, view, scale) {
   function timeRow(resting) {
     const { x: tx, y: ty, w, h, digit_w: dw, digit_h: dh, digit_gap: gap, colon_w: cw } = L.time;
     const l = tx - half(w), r = l + w, t = ty - half(h), b = t + h, y = ty - half(dh);
-    const list = digits(resting), n = list.length, total = n * dw + (n - 2) * gap + cw;
+    const list = showing(resting), n = list.length, total = n * dw + (n - 2) * gap + cw;
     const row = (dx, c, mode, colon) => {
       let x = tx - half(total) + dx;
       list.forEach((d, i) => {
@@ -278,7 +336,7 @@ export function drawFace(canvas, catalog, view, scale) {
   // ---- time/stacked.mc ----
   function timeStacked(resting) {
     const { x, y, w, h, digit_w: dw, digit_h: dh, digit_gap: gap, row_gap: rowGap } = L.time;
-    const list = digits(resting), n = list.length;
+    const list = showing(resting), n = list.length;
     const block = (dx, hours, minutes, mode) => {
       const right = x + half(w) - dw + dx, top = y - half(h), below = top + dh + rowGap;
       if (n === 4) digit(right - dw - gap, top, list[0], hours, mode);

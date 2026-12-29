@@ -5,6 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{name}}</title>
 <link rel="preload" href="/fonts/semibold.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="/fonts/text.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="modulepreload" href="/agent.js">
+<link rel="modulepreload" href="/api.js">
+<link rel="modulepreload" href="/geometry.js">
+<link rel="modulepreload" href="/memory.js">
+<link rel="modulepreload" href="/pictures.js">
+<link rel="modulepreload" href="/preview.js">
+<link rel="modulepreload" href="/rules.js">
+<link rel="modulepreload" href="/saving.js">
+<link rel="modulepreload" href="/state.js">
 <link rel="stylesheet" href="/style.css">
 <link rel="icon" href="/icon.png">
 </head>
@@ -21,14 +31,36 @@
   </div>
   <a href="/setup" class="tool" aria-label="Setup" title="Setup">
     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/></svg></a>
-  <button type="button" id="simulate" class="button">Open in simulator</button>
-  <button type="button" id="export" class="button primary">Export</button>
+  <button type="button" id="use-ai" class="button" popovertarget="ai">Use AI</button>
+  <button type="button" id="simulate" class="button" data-widest="Open in simulator">Open in simulator</button>
+  <div class="split">
+    <button type="button" id="export" class="button primary" data-widest="Exporting…">Export</button>
+    <button type="button" id="more" class="button primary" aria-label="Other ways to export" title="Other ways to export" popovertarget="ways">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2.500 4.500 3.500 3.500 3.500-3.500"/></svg></button>
+  </div>
+  <div id="ways" class="ways" popover>
+    <button type="button" data-run="export"><b>Install with a cable</b><span>Makes a file you copy to the watch.</span></button>
+    <button type="button" data-run="store"><b>Install without a cable</b><span>Makes a file for Garmin's store, which sends it to your watch. Only you can see it there.</span></button>
+    <button type="button" data-run="share"><b>Share this face</b><span>Saves the design as a small file. A friend can open it here and change it.</span></button>
+  </div>
+  <div id="ai" class="ai" popover aria-label="Use AI">
+    <h2>Design it by describing it</h2>
+    <p class="note">Your AI app can change the open face while you watch. It uses the account you already have, and every change can be undone.</p>
+    <div class="segmented" role="group" aria-label="Your AI app">
+      <button type="button" data-app="claude">Claude</button>
+      <button type="button" data-app="chatgpt">ChatGPT</button>
+      <button type="button" data-app="terminal">Others</button>
+    </div>
+    <ol id="ai-steps"></ol>
+    <p id="ai-status" class="note"></p>
+  </div>
 </header>
 
 <div class="notices" role="status">
   <div id="trouble" class="notice failed" hidden></div>
   <div id="notice" class="notice" hidden></div>
   <div id="lost" class="notice" hidden></div>
+  <div id="agent" class="notice" hidden></div>
 </div>
 
 <main>
@@ -39,6 +71,10 @@
       <h2>Your faces</h2>
       <div id="faces" class="faces"></div>
     </section>
+    <div class="from-friend">
+      <button type="button" id="open" class="button">Open a shared face</button>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+    </div>
   </nav>
 
   <section class="stage" aria-label="Your watch face">
@@ -99,10 +135,37 @@
       <h2>Layout</h2>
       <div id="layouts" class="layouts"></div>
     </section>
+    <section id="digits-section">
+      <h2>Digits</h2>
+      <div id="digits" class="digits"></div>
+    </section>
+    <section id="extras" class="fields" hidden>
+      <h2>Time and dates</h2>
+      <label id="zone-field">World time <span class="pick"><select id="zone"></select></span></label>
+      <label id="until-field">Count down to <input type="date" id="until" min="2020-01-01" max="2099-12-31"></label>
+      <p id="until-hint" class="note">No date chosen, so it counts to New Year.</p>
+    </section>
     <section>
       <h2>Colours</h2>
       <div id="colours" class="colours"></div>
       <div id="palette" class="palette" hidden></div>
+    </section>
+    <section>
+      <h2>Picture <button type="button" id="picture-remove" class="link">Remove</button></h2>
+      <p id="picture-hint" class="note">A photo or a logo, behind everything else.</p>
+      <button type="button" id="picture-add" class="button">Choose a picture</button>
+      <input type="file" id="picture-file" accept="image/png,image/jpeg,image/webp" hidden>
+      <div id="picture-fields" class="fields">
+        <label>Size <input type="range" id="picture-size" min="24" max="280" step="4"></label>
+        <label>Darken it, so the numbers stand out <input type="checkbox" role="switch" id="picture-dim"></label>
+      </div>
+      <button type="button" id="picture-move" class="link">Move it</button>
+    </section>
+    <section>
+      <h2>Reactions</h2>
+      <p id="rules-hint" class="note">Make the face change when something happens.</p>
+      <div id="rules" class="rules"></div>
+      <button type="button" id="rule-add" class="button">Add a reaction</button>
     </section>
     <section>
       <h2>Wake-up <button type="button" id="replay" class="link">Play again</button></h2>

@@ -43,9 +43,14 @@ body.setup { display: block; height: auto; min-height: 100dvh; }
 .found li > div { flex: 1; min-width: 0; }
 .wrong { color: var(--bad); margin-top: 8px; white-space: pre-line; overflow-wrap: anywhere; }
 
+html:has(.setup) { scrollbar-gutter: stable; }
+/* Its buttons do nothing before the first answer, and would jump when the list comes. */
+.setup:not([data-phase]) footer { visibility: hidden; }
 .setup footer { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 20px; }
 .result { flex: 1 0 100%; color: var(--bad); white-space: pre-line; overflow-wrap: anywhere; }
 .result:empty, .wrong:empty { display: none; }
+/* Room for what went wrong, which comes a moment after the click. */
+.other[open] .wrong:empty { display: block; height: 1.3em; }
 @media (max-width: 520px) {
   .setup main { padding-top: 24px; }
   .setup header { gap: 16px; }

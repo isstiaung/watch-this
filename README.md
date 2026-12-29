@@ -2,7 +2,12 @@
 
 Design a watch face for your Garmin, then put it on your wrist.
 
-Pick a layout, choose what each spot shows, drag things around, change the colours, and export a file your watch can run. It comes with nine faces to start from, and everything runs on your own computer.
+Pick a layout, choose what each spot shows, drag things around, change the colours, and export a file your watch can run. It comes with eleven faces to start from, and everything runs on your own computer.
+
+- **Show what you need:** heart rate, steps, sleep, Body Battery, weather, sunrise, a second time zone, a countdown and more, as far as your watch can measure it.
+- **Make it react:** turn the frame red when stress is high, the steps green at your goal, or the whole face dim after ten at night.
+- **Make it yours:** four digit styles, any colour your watch can show, and your own picture or logo behind it all.
+- **With or without AI:** design it all by hand, privately, on your own computer. Or connect Claude, ChatGPT or another AI app and describe what you want.
 
 It makes faces for 117 round Garmin watches. All of them compile, and I've looked at a good few in Garmin's simulator. The ones I've worn are Neon Chakra and Cockpit, on a fēnix 7X. If one looks wrong on your watch, please open an issue.
 
@@ -65,11 +70,27 @@ On a Mac, `builder/app/build.sh` also makes an app that opens in its own window.
 
 ## Put a face on your watch
 
-Plug in the watch and copy the exported `.prg` file into its `GARMIN/APPS` folder. If you're updating a face, delete the old copy there. On a Mac you need something like [OpenMTP](https://openmtp.ganeshrvel.com/) to see the watch.
+**With a cable:** press Export, plug in the watch and copy the `.prg` file into its `GARMIN/APPS` folder. If you're updating a face, delete the old copy there. On a Mac you need something like [OpenMTP](https://openmtp.ganeshrvel.com/) to see the watch.
+
+**Without one:** open the menu beside Export and choose **Install without a cable**. That makes a file for Garmin's store. [Upload it](https://apps.garmin.com/developer/upload) with the account your watch uses, tick **Beta App** so that only you can see it, then install it from its page on your phone.
+
+**To share a face,** choose **Share this face** in the same menu. Your friend opens the file with **Open a shared face** and can change it.
 
 Exporting also adds the face to "Your faces", so you can open it again later.
 
 "Sleep" is your sleep score. When your watch doesn't offer one, it's the Body Battery you gained overnight.
+
+## Design it with AI
+
+This is optional. Everything works without it, and then nothing you design leaves your computer unless you share it or upload it to Garmin. If you connect an AI app, that app sees the face you have open.
+
+Press **Use AI**. For the Claude app it gives you a small file to open. For ChatGPT, Claude Code, Codex, Gemini CLI and others, it shows what to paste. Then ask for what you want: "In Watch This, make me a calm green face for running."
+
+The AI app changes the face you have open, so you see each change as it happens and can undo it. It uses the account you already have, and Watch This never sees your password or an API key. It can look at the open face, change it, save it and open another. It can't export, and it can't reach your watch or its data.
+
+It has to be an app on the same computer. A chat in the browser or on a phone can't reach Watch This.
+
+I've used it with the Claude app on a Mac. The steps for the others come from their own instructions, and I haven't tried them. If one doesn't match what you see, please [open an issue](../../issues/new).
 
 ## Working on it
 

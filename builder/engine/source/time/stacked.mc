@@ -33,10 +33,10 @@ module TimeStyle {
         var top = Cfg.TIME_Y - Cfg.TIME_H / 2 + dy;
         var below = top + Cfg.DIGIT_H + Cfg.ROW_GAP;
         if (n == 4) {
-            Segments.digit(dc, right - step, top, digits[0], hours, mode);
+            Digit.draw(dc, right - step, top, digits[0], hours, mode);
         }
-        Segments.digit(dc, right, top, digits[n - 3], hours, mode);
-        Segments.digit(dc, right - step, below, digits[n - 2], minutes, mode);
-        Segments.digit(dc, right, below, digits[n - 1], minutes, mode);
+        Digit.draw(dc, right, top, digits[n - 3], hours, mode);
+        Digit.draw(dc, right - step, below, digits[n - 2], minutes, mode);
+        Digit.draw(dc, right, below, digits[n - 1], minutes, mode);
     }
 }

@@ -6,7 +6,7 @@ import WebKit
 
 let name = Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "Watch Face Builder"
 
-final class Builder: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDownloadDelegate {
+final class Builder: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private var window: NSWindow!
     private let web: WKWebView = {
         let settings = WKWebViewConfiguration()
@@ -27,6 +27,7 @@ final class Builder: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDo
                 ? NSColor(red: 0.114, green: 0.129, blue: 0.145, alpha: 1) : NSColor(red: 0.835, green: 0.855, blue: 0.867, alpha: 1)
         }
         web.navigationDelegate = self
+        web.uiDelegate = self
         web.underPageBackgroundColor = window.backgroundColor
         window.contentView = web
         window.center()
@@ -104,6 +105,12 @@ final class Builder: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDo
         return .terminateLater
     }
 
+    // Choosing a file, like a face a friend sent.
+    func webView(_ web: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
+    }
     // Exported faces go to Downloads, as they would from a browser.
     func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         // Links to other sites, like Garmin's download page, belong in the browser.
