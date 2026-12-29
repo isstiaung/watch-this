@@ -373,10 +373,14 @@ function renderDial() {
   ] : []));
 
   const unavailable = [...new Set(Object.values(design.slots))].filter((m) => m !== "none" && !watch.metrics.includes(m));
-  $("warnings").replaceChildren(...[
+  const warnings = [
     ...found.map(({ parts: [a, b] }) => (b ? `${labelOf(a)} overlaps ${labelOf(b)}` : `${labelOf(a)} runs off the edge`)),
     ...unavailable.map((m) => `${catalog.metrics[m].label} isn't on this watch, so it's left off`),
-  ].map((textContent) => el("li", { textContent })));
+  ];
+  // In the hint's place, which keeps its size: a dial that moves under the pointer changes what overlaps, and flickers.
+  // The dial outlines every part that overlaps, so the first is enough here.
+  $("warnings").textContent = warnings.length > 1 ? `${warnings[0]}, and ${warnings.length - 1} more` : warnings[0] ?? "";
+  $("warnings").title = warnings.join("\n");
 
   const { selected } = state.tool, moved = Object.keys(state.design.moves);
   $("hint").textContent = arrange ? `Drag anything. Arrow keys nudge it, ${/Mac/.test(navigator.userAgent) ? "Option" : "Alt"} stops it snapping.` : "Click a number on the dial, or its label beside it.";
@@ -392,7 +396,7 @@ function arrangeCallouts(all) {
   const text = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16, gap = 50 * text, half = 20 * text;
   const beside = room >= 640 * text, callout = Math.round(176 * text);
   bench.classList.toggle("stacked", !beside);
-  const free = document.documentElement.clientHeight - 64 - 270;
+  const free = document.documentElement.clientHeight - 64 - 282;
   const width = Math.round(beside ? Math.min(room - 2 * (callout + 20), Math.max(340, Math.min(540, free))) : Math.min(room, 420));
   bench.style.setProperty("--case", `${width}px`);
   bench.style.setProperty("--callout", `${callout}px`);

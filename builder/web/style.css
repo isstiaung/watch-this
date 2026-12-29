@@ -151,7 +151,10 @@ main { display: grid; grid-template-columns: 216px minmax(0, 1fr) 336px; }
 /* ---- stage ---- */
 .stage > * { flex-shrink: 0; }
 .stage { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 18px 20px; min-width: 0; }
-.tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 16px; min-height: 36px; }
+/* The hint and the warnings share one place of a fixed size, so that neither moves the dial. */
+.says { display: grid; width: 100%; height: 1.3rem; margin-top: -4px; line-height: 1.3rem; text-align: center; }
+.says > * { grid-area: 1 / 1; }
+.says:has(.warnings:not(:empty)) .hint { visibility: hidden; }
 .bench { --case: 440px; position: relative; flex: 1; width: 100%; min-height: calc(var(--case) + 16px); display: grid; place-items: center; }
 .case {
   --rim: calc(var(--case) * .062);
@@ -200,8 +203,8 @@ button.spot:focus-visible::before { border-color: #fff; box-shadow: 0 0 0 2px va
 .callout.active select { border-color: var(--ink); }
 .callout.off select { color: var(--soft); }
 
-.warnings { display: grid; gap: 2px; justify-items: center; color: var(--warn); text-align: center; }
-.warnings:empty { display: none; }
+.warnings { color: var(--warn); }
+.undo-moves { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 16px; min-height: 1.5rem; }
 .views { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 
 .memory { width: min(100%, 560px); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; }
@@ -303,6 +306,7 @@ button.spot:focus-visible::before { border-color: #fff; box-shadow: 0 0 0 2px va
   .bar { position: sticky; top: 0; }
 }
 @media (max-width: 760px) {
+  .says { height: 2.6rem; }
   .bar { flex-wrap: wrap; gap: 8px; }
   .name { flex: 1 1 140px; }
   .history { margin: 0; }

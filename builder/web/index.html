@@ -47,9 +47,11 @@
         <button type="button" data-tool="data">Choose data</button>
         <button type="button" data-tool="arrange">Move things</button>
       </div>
+    </div>
+
+    <div class="says">
       <p id="hint" class="hint"></p>
-      <button type="button" id="put-back" class="link" hidden></button>
-      <button type="button" id="put-all-back" class="link" hidden>Put everything back</button>
+      <p id="warnings" class="warnings" aria-live="polite"></p>
     </div>
 
     <div class="bench" id="bench">
@@ -62,7 +64,10 @@
       <div id="callouts" class="callouts"></div>
     </div>
 
-    <ul id="warnings" class="warnings" aria-live="polite"></ul>
+    <div class="undo-moves">
+      <button type="button" id="put-back" class="link" hidden></button>
+      <button type="button" id="put-all-back" class="link" hidden>Put everything back</button>
+    </div>
 
     <div class="views">
       <div class="segmented" role="group" aria-label="Watch state">
