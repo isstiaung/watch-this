@@ -88,7 +88,7 @@ The AI app changes the face you have open, so you see each change as it happens 
 
 It has to be an app on the same computer. A chat in the browser or on a phone can't reach Watch This.
 
-The steps come from each app's own instructions, and I haven't tried them all yet. If one doesn't match what you see, please [open an issue](../../issues/new).
+I've used it with the Claude app on a Mac. The steps for the others come from their own instructions, and I haven't tried them. If one doesn't match what you see, please [open an issue](../../issues/new).
 
 ## Working on it
 

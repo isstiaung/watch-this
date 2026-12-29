@@ -6,7 +6,7 @@ Design a watch face for your Garmin, then put it on your wrist. Everything runs 
 - **Faces that react:** change colour with stress, heart rate, steps or the time, or dim at night.
 - **More to show:** weather, chance of rain, wind, sunrise and sunset, a second time zone and a countdown.
 - **Your own picture or logo** on the dial, and four digit styles.
-- **Design with AI:** connect Claude, ChatGPT or another AI app on your computer, and describe the face you want. This part is new and I haven't tried every app, so please say what breaks.
+- **Design with AI:** connect Claude, ChatGPT or another AI app on your computer, and describe the face you want. I've used it with the Claude app on a Mac, and not yet with the others, so please say what breaks.
 - **Share a face** as a small file that a friend can open and change.
 - Two new faces to start from, Platform One and Neon Bazaar.
 
