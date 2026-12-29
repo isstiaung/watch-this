@@ -82,7 +82,7 @@ Exporting also adds the face to "Your faces", so you can open it again later.
 
 ## Design it with AI
 
-Press **Use AI**. It shows what to paste into Claude, ChatGPT, Claude Code, Codex or Gemini CLI. Then ask for what you want: "In Watch This, make me a calm green face for running."
+Press **Use AI**. For the Claude app it gives you a small file to open. For ChatGPT, Claude Code, Codex, Gemini CLI and others, it shows what to paste. Then ask for what you want: "In Watch This, make me a calm green face for running."
 
 The AI app changes the face you have open, so you see each change as it happens and can undo it. It uses the account you already have, and Watch This never sees your password or an API key. It can look at the open face, change it, save it and open another. It can't export, and it can't reach your watch or its data.
 

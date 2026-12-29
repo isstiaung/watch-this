@@ -765,9 +765,10 @@ function renderConnect() {
   for (const b of document.querySelectorAll("[data-app]")) b.ariaPressed = String(b.dataset.app === state.ai);
   $("ai-status").textContent = state.agent.name ? `${state.agent.name} is connected.` : "Keep this window open while you use it. Websites and phone apps can\u2019t reach it.";
   const { command, args, config, lines, moved } = toPaste, steps = moved ? ["Your Mac is running Watch This from a temporary place. Move it to Applications and open it again first."] : {
-    claude: () => ["In the Claude app\u2019s menu, open Settings, then Developer, and choose Edit Config.", ["Put this in the file it shows you. If the file already lists other servers, add only the \u201cwatch-this\u201d part.", code(config)], "Quit Claude and open it again.", TRY],
+    claude: () => [["Get the file for Claude. It goes to your downloads.", el("button", { type: "button", className: "button", textContent: "Get the file", onclick: async () => save(await (await get("/api/agent/claude")).blob(), "Watch This.mcpb") })],
+      "Open that file. Claude asks if you want to add Watch This: choose Install. If Claude doesn\u2019t open, drag the file into its window.", TRY],
     chatgpt: () => ["In the ChatGPT app, open Settings, then MCP servers, and choose Add server.", ["Choose STDIO and name it watch-this. This is the command:", code(command)], ["These are its arguments, in this order:", ...args.map(code)], "Save, and let it restart.", TRY],
-    terminal: () => [["Run the line for the one you use. For Claude Code:", code(lines.claude), "For Codex:", code(lines.codex), "For Gemini CLI:", code(lines.gemini)], TRY],
+    terminal: () => [["For Claude Code, Codex or Gemini CLI, run its line in a terminal:", code(lines.claude), code(lines.codex), code(lines.gemini), "For any other app, add this to its MCP settings:", code(config)], TRY],
   }[state.ai]();
   $("ai-steps").replaceChildren(...steps.map((step) => el("li", {}, ...[step].flat())));
 }

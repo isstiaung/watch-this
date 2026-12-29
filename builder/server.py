@@ -29,6 +29,7 @@ import threading
 import time
 import urllib.parse
 import webbrowser
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -231,6 +232,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"damaged": str(state_file().parent)} if damaged else state)
         if path == "/api/setup":
             return self.reply(200, setup_view())
+        if path == "/api/agent/claude":
+            return self.reply(200, claude_file(), "application/octet-stream")
         if path == "/api/agent/connect":
             return self.reply(200, connecting())
         if path == "/icon.png":
@@ -414,6 +417,24 @@ def connecting():
         command=command, args=args, moved="/AppTranslocation/" in command,
         config=json.dumps({"mcpServers": {"watch-this": {"command": command, "args": args}}}, indent=2, ensure_ascii=False),
         lines=dict(claude=f"claude mcp add --scope user watch-this {then} {line}", codex=f"codex mcp add watch-this {then} {line}", gemini=f"gemini mcp add -s user watch-this {line}"))
+
+
+def claude_file():
+    """A desktop extension: a small file that adds Watch This to the Claude app when it is opened. It only says what to start."""
+    start, about = connecting(), "Opens nothing by itself. It tells Claude where Watch This is on this computer."
+    manifest = {
+        "manifest_version": "0.3", "name": "watch-this", "display_name": NAME, "version": (Path(__file__).resolve().parent / "VERSION").read_text(encoding="utf-8").strip(),
+        "description": "Design a watch face for your Garmin by describing it. Watch This has to be open.",
+        "author": {"name": "isstiaung", "url": "https://github.com/isstiaung/watch-this"}, "icon": "icon.png",
+        "server": {"type": "binary", "entry_point": "about.txt", "mcp_config": {"command": start["command"], "args": start["args"], "env": {}}},
+        "tools": [{"name": tool["name"], "description": tool["description"]} for tool in agent.TOOLS],
+        "compatibility": {"platforms": [{"mac": "darwin", "windows": "win32"}.get(toolkit.SYSTEM, "linux")]}}
+    picture, out = io.BytesIO(), io.BytesIO()
+    icon(512).save(picture, "PNG")
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as file:
+        for name, data in (("manifest.json", json.dumps(manifest, indent=2)), ("about.txt", about + "\n"), ("icon.png", picture.getvalue())):
+            file.writestr(name, data)
+    return out.getvalue()
 
 
 def running_file():

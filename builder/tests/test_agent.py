@@ -1,5 +1,6 @@
 """AI apps: what mcp.py says, who may ask, and which page answers."""
 import http.client
+import io
 import json
 import os
 import socket
@@ -9,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from pathlib import Path
 
 HOME = tempfile.TemporaryDirectory()
@@ -182,6 +184,17 @@ class Agents(unittest.TestCase):
         asked.join(2)
         self.assertIn("closed before it answered", said[0]["text"])
         self.assertEqual([len(server.desk.calls), len(server.desk.answers), len(server.desk.held)], [0, 0, 0])
+
+    def test_the_file_for_claude_starts_the_same_program(self):
+        with zipfile.ZipFile(io.BytesIO(server.claude_file())) as file:
+            says, names = json.loads(file.read("manifest.json")), file.namelist()
+        start = says["server"]["mcp_config"]
+        self.assertEqual([start["command"], start["args"]], [server.connecting()["command"], server.connecting()["args"]])
+        self.assertIn(says["server"]["entry_point"], names)
+        self.assertIn(says["icon"], names)
+        self.assertEqual({t["name"] for t in says["tools"]}, agent.NAMES)
+        self.assertNotIn(server.KEY, json.dumps(says))
+        self.assertNotIn(server.AGENT_KEY, json.dumps(says))
 
     def test_nobody_there(self):
         start = time.monotonic()

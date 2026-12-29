@@ -27,7 +27,7 @@ builder/app/build.sh <folder>                    # build the Mac download
 | `web/app.js` | Turns state into the page. |
 | `web/saving.js`, `web/pictures.js` | Keep the designs file up to date; fetch and keep pictures. No DOM. |
 | `web/setup.*`, `web/setup-state.js` | The setup screen, at `/setup`, and its state. It opens by itself while something is missing. |
-| `agent.py`, `mcp.py`, `web/agent.js` | AI apps: the tools and who answers, the program an AI app starts, and what the page does when asked. |
+| `agent.py`, `mcp.py`, `web/agent.js` | AI apps: the tools and who answers, the program an AI app starts, and what the page does when asked. `claude_file()` in `server.py` makes the file that adds it to the Claude app. |
 | `web/api.js` | Sends requests that change or run something. |
 | `app/` | The Mac app, the Windows app and the logo. `bundle.py` collects what a download holds; `opens.py` tests one. |
 | `NAME`, `VERSION` | The product's name, and the version of the downloads. |

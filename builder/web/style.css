@@ -160,6 +160,7 @@ ul { list-style: none; padding: 0; }
 }
 .ai .segmented { margin: 14px 0; }
 .ai .note { margin-top: 4px; }
+.ai li .button { display: block; margin-top: 8px; }
 .ai ol { margin: 0; padding-left: 1.2em; display: grid; gap: 10px; }
 .ai #ai-status { margin-top: 14px; }
 .code { position: relative; margin-top: 6px; border-radius: 8px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line); }
