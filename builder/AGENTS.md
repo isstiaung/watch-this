@@ -7,7 +7,8 @@ tools/.venv/bin/python builder/server.py         # run it (it prints its address
 tools/.venv/bin/python builder/check.py          # run after every change, about 15 s
 tools/.venv/bin/python builder/check.py --all    # also compile for all 117 watches, about 2 min
 tools/.venv/bin/python builder/export.py --list  # presets and watches; without --list, compiles one
-builder/app/build.sh                             # build the Mac app
+builder/app/build.sh                             # build the Mac app, for this Mac only
+builder/app/build.sh <folder>                    # build the Mac download
 ```
 
 ## Where things are
@@ -25,8 +26,8 @@ builder/app/build.sh                             # build the Mac app
 | `web/app.js` | Turns state into the page. |
 | `web/setup.*` | The setup screen, at `/setup`. It opens by itself while something is missing. |
 | `web/api.js` | Sends requests that change or run something. |
-| `app/` | The Mac app and the logo. |
-| `NAME` | The product's name. Change it here, then run `app/build.sh`. |
+| `app/` | The Mac app, the Windows app and the logo. `bundle.py` collects what a download holds; `opens.py` tests one. |
+| `NAME`, `VERSION` | The product's name, and the version of the downloads. |
 
 ## State machines
 

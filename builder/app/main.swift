@@ -1,5 +1,6 @@
 // The Mac app: starts the builder, shows it in a window, and stops it on quit.
-// Built by build.sh, which records where the builder is in Info.plist.
+// Built by build.sh. The app people download holds the builder and its own Python; one built for this Mac
+// only records in Info.plist where they are.
 import Cocoa
 import WebKit
 
@@ -36,11 +37,13 @@ final class Builder: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDo
     }
 
     private func startServer() {
-        let info = Bundle.main.infoDictionary ?? [:]
-        let folder = info["BuilderFolder"] as? String ?? ""
+        let info = Bundle.main.infoDictionary ?? [:], inside = Bundle.main.resourceURL!
+        let elsewhere = info["BuilderFolder"] as? String
+        let folder = elsewhere ?? inside.appendingPathComponent("builder").path
         let output = Pipe()
-        server.executableURL = URL(fileURLWithPath: info["BuilderPython"] as? String ?? "")
-        server.arguments = [folder + "/server.py", "--app"]
+        server.executableURL = (info["BuilderPython"] as? String).map { URL(fileURLWithPath: $0) } ?? inside.appendingPathComponent("python/bin/python3.14")
+        // Nothing from the person's own Python set-up, and nothing written into the app, which would break its signature.
+        server.arguments = ["-E", "-s", "-B", folder + "/server.py", "--app"]
         server.standardInput = lifeline
         server.standardOutput = output
         let errors = Pipe()
@@ -61,7 +64,19 @@ final class Builder: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDo
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.fail(self?.said.split(separator: "\n").last.map(String.init) ?? "The builder stopped.") }
         }
         do { try server.run() } catch {
-            fail("The builder isn't at \(folder). If you moved the project, run builder/app/build.sh there again.")
+            fail(elsewhere == nil ? "Part of the app is missing. Download it again."
+                 : "The builder isn't at \(folder). If you moved the project, run builder/app/build.sh there again.")
+        }
+    }
+
+    // For opens.py, which checks that a download works: say what the page shows.
+    func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+        guard ProcessInfo.processInfo.environment["WATCH_THIS_SAY"] != nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            web.evaluateJavaScript("document.body.innerText") { text, _ in
+                print("The page shows:", (text as? String ?? "nothing").replacingOccurrences(of: "\n", with: " "))
+                fflush(stdout)
+            }
         }
     }
 
