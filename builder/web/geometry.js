@@ -18,22 +18,38 @@ export function layoutPixels(catalog, design, size) {
   };
 }
 
+/** Where the picture goes, in watch pixels, no larger than this watch has room for. Mirrors picture_box() in export.py. */
+export function pictureBox({ picture }, watch) {
+  const px = (n) => scale(n, watch.size), long = px(Math.min(picture.size, watch.picture)), most = Math.max(picture.wide, picture.high);
+  const [w, h] = [picture.wide, picture.high].map((side) => Math.max(1, Math.floor((long * side) / most)));
+  return { l: px(picture.x) - Math.floor(w / 2), t: px(picture.y) - Math.floor(h / 2), w, h };
+}
+
+/** The design with one part somewhere else. */
+export const placed = (design, name, [x, y]) => (name === "Picture"
+  ? { ...design, picture: { ...design.picture, x, y } } : { ...design, moves: { ...design.moves, [name]: [x, y] } });
+
+/** The parts that aren't where the layout puts them. A picture starts in the middle. */
+export const movedParts = ({ moves, picture }) => [...Object.keys(moves), ...(picture && (picture.x !== 140 || picture.y !== 140) ? ["Picture"] : [])];
+
 /** Position of a part in 280ths. */
 export function positionOf(catalog, design, name) {
+  if (name === "Picture") return [design.picture.x, design.picture.y];
   const layout = catalog.layouts[design.layout];
   const part = name === "Time" ? layout.time : name === "Date" ? layout.date : layout.places[name];
   return design.moves[name] ?? [part.x, part.y];
 }
 
-/** Everything that can be dragged. Hands stay on the centre of the dial. */
+/** Everything that can be dragged, from the back to the front. Hands stay on the centre of the dial. */
 export function movable(catalog, design) {
   const layout = catalog.layouts[design.layout];
-  return [...(layout.time.style === "hands" ? [] : ["Time"]), "Date", ...Object.keys(layout.places)];
+  return [...(design.picture ? ["Picture"] : []), ...(layout.time.style === "hands" ? [] : ["Time"]), "Date", ...Object.keys(layout.places)];
 }
 
 /**
  * The space each part takes, in watch pixels: { name: {l, t, r, b, round?, empty?} }.
  * Values are measured at their longest, so what fits here always fits.
+ * The picture isn't among them: everything may lie on top of it.
  */
 export function boxes(catalog, design, watch) {
   const S = watch.size, L = layoutPixels(catalog, design, S), facts = catalog.sizes[S];
@@ -107,6 +123,23 @@ export function problems(catalog, design, watch) {
     if (far > radius + 0.01) found.push({ parts: [name] });
   }
   return found;
+}
+
+/** What a part is called: the reading it shows, or its place. */
+export function labelOf(catalog, design, name) {
+  const metric = design.slots[name];
+  return metric && metric !== "none" ? catalog.metrics[metric].label : name;
+}
+
+/** Everything about a design that won't look right on this watch, in words. */
+export function warnings(catalog, design, watch) {
+  const label = (name) => labelOf(catalog, design, name);
+  const unavailable = [...new Set(Object.values(design.slots))].filter((m) => m !== "none" && !watch.metrics.includes(m));
+  return [
+    ...problems(catalog, design, watch).map(({ parts: [a, b] }) => (b ? `${label(a)} overlaps ${label(b)}` : `${label(a)} runs off the edge`)),
+    ...unavailable.map((m) => `${catalog.metrics[m].label} isn't on this watch, so it's left off`),
+    ...(design.picture?.size > watch.picture ? ["The picture is a little smaller on this watch"] : []),
+  ];
 }
 
 const SNAP = 4;

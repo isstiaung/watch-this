@@ -5,6 +5,7 @@ import { EVENTS, everyFace, initial, inLayout, refusal, shown, sortFaces, source
 
 const { catalog } = JSON.parse(readFileSync(process.env.BUILDER_FACTS, "utf8"));
 const start = () => initial(catalog, null);
+const PICTURE = { data: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAEklEQVR4nGP8X8EAB0wIJgMDACR1AXu6uigZAAAAAElFTkSuQmCC", wide: 4, high: 2, size: 120, x: 140, y: 140, dim: false };
 const run = (s, ...events) => events.reduce((now, e) => update(catalog, now, typeof e === "string" ? { type: e } : e), s);
 
 test("a wake-up plays every frame, then rests on raised", () => {
@@ -95,34 +96,65 @@ test("no sequence of events reaches a broken state", () => {
   let seed = 7;
   const random = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
   const any = (list) => list[random(list.length)];
-  const keys = (o) => Object.keys(o), metrics = keys(catalog.metrics), kept = [];
+  const keys = (o) => Object.keys(o), metrics = keys(catalog.metrics), reacts = metrics.filter((m) => catalog.metrics[m].rule), kept = [];
   let s = start();
   for (let i = 0; i < 20000; i++) {
-    const parts = ["Time", "Date", ...keys(s.design.slots), "Nowhere"].filter((n) => n !== "Nowhere" || s.tool.mode === "arrange");
-    const type = any(EVENTS), places = keys(s.design.slots);
+    const parts = ["Time", "Date", ...(s.design.picture ? ["Picture"] : []), ...keys(s.design.slots), "Nowhere"].filter((n) => n !== "Nowhere" || s.tool.mode === "arrange");
+    const type = any(EVENTS), places = keys(s.design.slots), index = random(7);
     const detail = {
       "design.open": { design: any(Object.values(catalog.presets)) }, "design.rename": { name: any(["A", "Bb", "Night 2"]) },
       "layout.set": { layout: any(keys(catalog.layouts)) }, "slot.set": { name: any(places), metric: any(metrics) },
       "colour.set": { key: any(keys(catalog.colours)), colour: any(["FF0000", "00AA55"]) }, "effect.set": { key: any(keys(catalog.effects)), on: !!random(2) },
       "wake.set": { wake: any(keys(catalog.wakes)) }, "watch.set": { watch: any(catalog.watches).id }, "clock.set": { clock: any(["12", "24"]) },
-      "values.set": { values: any(["typical", "longest", "missing"]) }, "palette.toggle": { key: any(keys(catalog.colours)) },
-      "tool.set": { mode: any(["data", "arrange"]) }, "part.select": { name: any(["Date", ...places]) }, "drag.start": { name: any(parts) },
+      "values.set": { values: any(["typical", "longest", "missing"]) }, "palette.toggle": s.design.rules[index]?.colour && random(2) ? { rule: index } : { key: any(keys(catalog.colours)) },
+      "digits.set": { digits: any(keys(catalog.digits)) }, "extra.set": any([{ key: "zone", value: any(["Asia/Kolkata", "Nowhere"]) }, { key: "until", value: any(["", "2027-02-29", "2028-02-29"]) }]),
+      "rule.change": { index, change: any([{ when: any(["hour", ...reacts]) }, { is: any(["above", "below", "goal"]) }, { than: any([random(300) - 50, NaN, 3.5]) }, { to: random(30) }, { then: any([...keys(catalog.then), "explode"]) }, { colour: any(["FF0000", "00AA55"]) }]) },
+      "rule.remove": { index }, "rule.show": { index }, "picture.set": { picture: PICTURE }, "picture.change": { change: any([{ size: random(400) }, { dim: !!random(2) }]) },
+      "tool.set": { mode: any(["data", "arrange"]) }, "part.select": { name: any(["Date", ...places, ...(s.design.picture ? ["Picture"] : [])]) }, "drag.start": { name: any(parts) },
       "drag.move": { at: [random(400) - 60, random(400) - 60] }, "part.nudge": { dx: random(21) - 10, dy: random(21) - 10 },
-      "part.reset": { name: any(["Date", ...places]) }, "screen.set": { mode: any(["raised", "resting", "low"]) },
-      "job.start": { action: any(["export", "simulate"]) }, "job.done": { file: "a.prg" }, "job.fail": { message: "no" },
-      "saved.add": { design: s.design }, "saved.keep": { design: s.design }, "saved.sync": { saved: s.saved, hidden: {} }, "save.fail": { message: "no" }, "saved.remove": { name: any(["A", "Bb", "Night 2"]) },
+      "part.reset": { name: any(["Date", "Picture", ...places]) }, "screen.set": { mode: any(["raised", "resting", "low"]) },
+      "job.start": { action: any(["export", "simulate", "store", "share"]) }, "job.done": { file: "a.prg" }, "job.fail": { message: "no" },
+      "saved.add": { design: s.design }, "saved.keep": { design: s.design }, "saved.sync": { saved: s.saved, hidden: {} }, "save.fail": { message: "no" }, "agent.came": { name: "Claude" }, "agent.did": { what: "changed the face", back: { type: "undo" } }, "ai.choose": { app: any(["claude", "chatgpt", "terminal"]) }, "design.change": { design: any(Object.values(catalog.presets)) }, "saved.remove": { name: any(["A", "Bb", "Night 2"]) },
     }[type];
     s = run(s, { type, ...detail });
     assert.ok(usable(catalog, s.design), `${type} left an unusable design`);
     assert.deepEqual(usable(catalog, s.design), s.design);
-    assert.ok(["raised", "resting", "low"].includes(s.screen.mode) || (s.screen.mode === "waking" && s.screen.left >= 1 && s.screen.left <= WAKE_FRAMES));
+    if (s.screen.mode === "reacting") assert.ok(s.design.rules[s.screen.rule]);
+    if (s.palette && "rule" in s.palette) assert.ok(s.design.rules[s.palette.rule].colour);
+    assert.ok(["raised", "resting", "low", "reacting"].includes(s.screen.mode) || (s.screen.mode === "waking" && s.screen.left >= 1 && s.screen.left <= WAKE_FRAMES));
     if (s.tool.mode === "data") assert.deepEqual(s.tool, { mode: "data" });
-    else if (s.tool.selected) assert.ok(s.tool.selected in s.design.slots || ["Time", "Date"].includes(s.tool.selected));
+    else if (s.tool.selected) assert.ok(s.tool.selected in s.design.slots || ["Time", "Date"].includes(s.tool.selected) || (s.tool.selected === "Picture" && s.design.picture));
     for (const [n, at] of Object.entries(shown(s).moves)) assert.ok(at.every((v) => Number.isInteger(v) && v >= 0 && v <= 280), n);
     assert.ok(s.past.length <= 100);
     if (i % 100 === 0) kept.push(s.design);
   }
   writeFileSync(process.env.BUILDER_DESIGNS, JSON.stringify(kept)); // check.py gives these to the exporter
+});
+
+test("reactions: a new reading brings its own numbers, and undo stops the show", () => {
+  let s = run(start(), "rule.add");
+  assert.deepEqual(s.design.rules.at(-1), { when: "steps", is: "goal", then: "number", colour: "00FF00" });
+  assert.deepEqual(s.screen, { mode: "reacting", rule: 2 });
+  s = run(s, { type: "rule.change", index: 2, change: { when: "hour" } });
+  assert.deepEqual(s.design.rules[2], { when: "hour", is: "between", than: 22, to: 6, then: "face", colour: "00FF00" });
+  s = run(s, { type: "rule.change", index: 2, change: { when: "stress" } });
+  assert.equal(s.design.rules[2].than, 75, "not the 22 of ten at night");
+  s = run(s, { type: "rule.change", index: 2, change: { than: 8 } }, { type: "rule.change", index: 2, change: { than: 80 } });
+  assert.equal(run(s, "undo").design.rules[2].than, 75, "typing a number undoes in one step");
+  s = run(s, { type: "palette.toggle", rule: 2 }, { type: "rule.change", index: 2, change: { then: "dim" } });
+  assert.equal(s.palette, null, "dimming has no colour to choose");
+  assert.deepEqual(run(s, "undo", "undo", "undo", "undo", "undo").screen, { mode: "raised" });
+  assert.equal(run(start(), ...Array(9).fill("rule.add")).design.rules.length, catalog.max_rules);
+});
+
+test("a picture can be moved, put back and undone like any part", () => {
+  const s = run(start(), { type: "picture.set", picture: PICTURE }, { type: "tool.set", mode: "arrange" }, { type: "drag.start", name: "Picture" }, { type: "drag.move", at: [90, 60] });
+  assert.deepEqual([shown(s).picture.x, s.design.picture.x], [90, 140]);
+  const dropped = run(s, "drag.end");
+  assert.deepEqual([dropped.design.picture.y, dropped.design.moves], [60, {}]);
+  assert.equal(run(dropped, "parts.reset").design.picture.y, 140);
+  assert.equal(run(dropped, "undo", "undo").tool.selected, null, "nothing is selected once it's gone");
+  assert.equal(run(start(), { type: "picture.set", picture: { ...PICTURE, data: "https://example.com/a.png" } }).design.picture, null);
 });
 
 test("data carried to another layout always fits it", () => {
@@ -203,7 +235,7 @@ test("nothing made by hand is dropped without a way back", () => {
 test("saving trouble stays until saving works, and touches nothing else", () => {
   const s = run(start(), { type: "saved.add", design: catalog.presets.pulse }, { type: "saved.remove", name: catalog.presets.pulse.name }, { type: "save.fail", message: "disk full" });
   assert.equal(run(s, { type: "save.fail", message: "disk full" }), s);
-  assert.deepEqual([run(s, "job.dismiss", "lost.dismiss").trouble, run(s, "save.done").trouble], ["disk full", null]);
+  assert.deepEqual([run(s, "job.dismiss", "lost.dismiss").save.why, run(s, "save.done").save.why], ["disk full", null]);
   assert.equal(run(s, "save.done").lost.length, 1);
 });
 

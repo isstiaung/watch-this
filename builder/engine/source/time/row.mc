@@ -81,7 +81,7 @@ module TimeStyle {
                 }
                 x += Cfg.COLON_W;
             }
-            Segments.digit(dc, x, y, digits[i], colour, mode);
+            Digit.draw(dc, x, y, digits[i], colour, mode);
             x += Cfg.DIGIT_W;
             if (i == n - 4 || i == n - 2) {
                 x += Cfg.DIGIT_GAP;

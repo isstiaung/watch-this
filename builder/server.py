@@ -11,6 +11,7 @@ hosted on a server, so do not expose this to a network.
 """
 import argparse
 import errno
+import shlex
 import functools
 import hashlib
 import hmac
@@ -20,6 +21,7 @@ import json
 import math
 import os
 import secrets
+import select
 import socket
 import subprocess
 import sys
@@ -30,6 +32,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import agent
 import catalog
 import export
 import toolkit
@@ -42,7 +45,7 @@ POLICY = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'uns
 FILES = {
     **{f"/{name}.css": (WEB / f"{name}.css", "text/css; charset=utf-8") for name in ("style", "setup")},
     **{f"/{name}.js": (WEB / f"{name}.js", "text/javascript; charset=utf-8")
-       for name in ("app", "state", "geometry", "preview", "memory", "fixtures", "api", "setup")},
+       for name in ("app", "agent", "state", "geometry", "rules", "preview", "memory", "saving", "pictures", "fixtures", "api", "setup", "setup-state")},
     "/logo.svg": (WEB / "logo.svg", "image/svg+xml"),
     "/fonts/text.ttf": (export.TEXT_FONT, "font/ttf"),
     "/fonts/semibold.ttf": (export.FONT_SRC / "Rajdhani-SemiBold.ttf", "font/ttf"),
@@ -51,8 +54,9 @@ FILES = {
 # What the product is called, everywhere it is shown. Nothing else depends on it.
 NAME = (Path(__file__).resolve().parent / "NAME").read_text(encoding="utf-8").strip()
 STRANGER = f"Open {NAME} from its app, or with the full address shown in your terminal."
-MAX_DESIGN = 20_000
-MAX_STATE = 2_000_000
+MAX_DESIGN = 20_000 + catalog.MAX_PICTURE * 4 // 3
+MAX_STATE = 50_000_000
+MAX_ANSWER = 4_000_000  # the page's answer to an AI app, with a picture of the face
 # Which code is running, so a copy started before an update can be told apart.
 VERSION = hashlib.sha256(b"".join(
     p.read_bytes() for p in sorted(Path(__file__).parent.rglob("*")) if p.suffix in (".py", ".js", ".mc"))).hexdigest()[:12]
@@ -61,6 +65,9 @@ VERSION = hashlib.sha256(b"".join(
 # Whoever sends this can run programs as us, so only the person who started us may have it. It is new each time, and
 # travels in the part of our address after the #, which browsers keep to themselves.
 KEY = secrets.token_urlsafe(24)
+# What AI apps get instead, through a file only this person can read. It opens one door: /api/agent/call.
+AGENT_KEY = secrets.token_urlsafe(24)
+desk = agent.Desk()
 
 
 def state_file():
@@ -116,7 +123,10 @@ def catalog_payload():
     watches = sorted(catalog.watches().values(), key=lambda w: w["name"].casefold())
     return dict(
         metrics={k: dict(label=m["label"], sample=m["sample"], widest=m["widest"], wide=catalog.is_wide(k), note=m.get("note"),
-                         icon=chr(m["icon"]) if m["icon"] else "") for k, m in catalog.METRICS.items()},
+                         icon=chr(m["icon"]) if m["icon"] else "", **{f: m[f] for f in ("group", "rule", "goal", "units") if f in m})
+                 for k, m in catalog.METRICS.items()},
+        cloud=chr(catalog.SKIES["c"]), digits=catalog.DIGITS, then=catalog.THEN, max_rules=catalog.MAX_RULES, zones={z: catalog.ahead(z, time.time()) for z in catalog.zones()},
+        max_picture=catalog.MAX_PICTURE, max_side=catalog.MAX_SIDE,
         layouts=catalog.LAYOUTS, kinds=catalog.KINDS, wakes=catalog.WAKES, presets=catalog.PRESETS,
         colours=catalog.COLOURS, effects=catalog.EFFECTS, effect_styles=catalog.EFFECT_STYLES,
         fixed=catalog.FIXED_COLOURS,
@@ -132,9 +142,7 @@ class Simulator:
         self.face = None  # the monkeydo process holding our face, while it runs
 
     def is_up(self):
-        with socket.socket() as s:
-            s.settimeout(0.3)
-            return s.connect_ex(("127.0.0.1", self.PORT)) == 0
+        return is_open(self.PORT)
 
     def start(self, sdk):
         start = {"mac": ["/usr/bin/open", "-a", sdk / "ConnectIQ.app"], "windows": [sdk / "simulator.exe"]}
@@ -182,8 +190,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         for name, value in headers:
             self.send_header(name, value)
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except ConnectionError:
+            self.close_connection = True  # the page was closed while it waited
 
     def is_local(self):
         """Refuse requests another website might make to this port."""
@@ -195,8 +206,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host") in allowed and not elsewhere and (
             origin is None or origin.removeprefix("http://") in allowed)
 
-    def has_key(self):
-        return secrets.compare_digest(self.headers.get("X-Key", "").encode(), KEY.encode())
+    def has_key(self, name="X-Key", key=KEY):
+        return secrets.compare_digest(self.headers.get(name, "").encode(), key.encode())
 
     def do_GET(self):
         """Pages and facts. Nothing here changes or starts anything."""
@@ -204,7 +215,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "Not allowed."})
         path, _, query = self.path.partition("?")
         if path == "/api/about":
-            return self.reply(200, {"proof": proof(urllib.parse.parse_qs(query).get("prove", [""])[0])})
+            question = urllib.parse.parse_qs(query).get("prove", [""])[0]
+            return self.reply(200, {"proof": proof(question), "agent": proof(question, AGENT_KEY)})
         # The pages are the same for everyone, as this code is public. What they show isn't.
         if path.startswith("/api/") and not self.has_key():
             return self.reply(403, {"error": STRANGER})
@@ -219,8 +231,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"damaged": str(state_file().parent)} if damaged else state)
         if path == "/api/setup":
             return self.reply(200, setup_view())
+        if path == "/api/agent/connect":
+            return self.reply(200, connecting())
         if path == "/icon.png":
-            return self.reply(200, picture(), "image/png")
+            return self.reply(200, page_icon(), "image/png")
         if path == "/api/catalog":
             return self.reply(200, catalog_payload())
         if path in FILES:
@@ -233,11 +247,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "Not allowed."})
         try:
             length = int(self.headers.get("Content-Length") or 0)
-            if not 0 <= length <= (MAX_STATE if self.path == "/api/state" else MAX_DESIGN):
+            if not 0 <= length <= {"/api/state": MAX_STATE, "/api/agent/answer": MAX_ANSWER}.get(self.path, MAX_DESIGN):
                 return self.reply(413, {"error": "That design is too large."})
             # Read before refusing, or the connection is cut before the answer arrives.
             text = self.rfile.read(length)
-            if not self.has_key():
+            if not (self.has_key("X-Agent-Key", AGENT_KEY) if self.path == "/api/agent/call" else self.has_key()):
                 return self.reply(403, {"error": STRANGER})
             body = json.loads(text, parse_constant=_number, parse_float=_number)
             if not isinstance(body, dict):
@@ -247,6 +261,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.path.startswith("/api/setup"):
                 return self.change_setup(body)
+            if self.path.startswith("/api/agent/"):
+                return self.pass_on(body)
             if self.path == "/api/state":
                 if not (isinstance(body.get("design"), dict) and isinstance(body.get("set"), dict)
                         and isinstance(body.get("remove"), list) and all(isinstance(n, str) for n in body["remove"])):
@@ -255,16 +271,27 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, {"id": save_state(body)})
                 except OSError as e:
                     return self.reply(500, {"error": f"{toolkit.data_dir()} can't be written to: {e.strerror}."})
-            if self.path not in ("/api/export", "/api/simulate"):
+            if self.path == "/api/check":  # a face from someone else, before the page opens it
+                return self.reply(200, export.check(body.get("design")))
+            if self.path == "/api/picture":  # the picture as this watch will show it, for the preview
+                watch = catalog.watches().get(str(body.get("watch")))
+                picture = export.check_picture(body.get("picture") if isinstance(body.get("picture"), dict) else {})
+                if not watch:
+                    raise export.DesignError("Unknown watch.")
+                out = io.BytesIO()
+                export.picture_for({"picture": picture}, watch).save(out, "PNG")
+                return self.reply(200, out.getvalue(), "image/png")
+            if self.path not in ("/api/export", "/api/simulate", "/api/store"):
                 return self.reply(404, {"error": "Not found."})
             design, watch = body.get("design"), str(body.get("watch"))
             with build_slots:
+                if self.path == "/api/store":
+                    return self.send_file(export.store(design, watch), design, "iq")
                 prg = export.export(design, watch)
                 if self.path == "/api/simulate":
                     simulator.show(prg, watch)
                     return self.reply(200, {"ok": True})
-            name = export.file_name(export.check(design))
-            self.reply(200, prg, "application/octet-stream", [("Content-Disposition", f'attachment; filename="{name}"')])
+            self.send_file(prg, design, "prg")
         except export.DesignError as e:
             self.reply(400, {"error": str(e)})
         except (RuntimeError, subprocess.SubprocessError, OSError) as e:
@@ -272,6 +299,45 @@ class Handler(BaseHTTPRequestHandler):
             toolkit.refresh()
             broken = toolkit.trouble()
             self.reply(500, {"error": broken or str(e), "setup": bool(broken)})
+
+    def send_file(self, data, design, kind):
+        name = export.file_name(export.check(design), kind)
+        self.reply(200, data, "application/octet-stream", [("Content-Disposition", f'attachment; filename="{name}"')])
+
+    def pass_on(self, body):
+        """Between AI apps and the page: see agent.py."""
+        page = str(body.get("page"))
+        if self.path == "/api/agent/call":
+            tool = body.get("tool")
+            if not isinstance(tool, str) or tool not in agent.NAMES:
+                return self.reply(400, {"error": "Unknown tool."})
+            try:
+                return self.reply(200, desk.ask(tool, body.get("args"), str(body.get("who"))[:60]))
+            except agent.Nobody as e:
+                return self.reply(503, {"error": str(e)})
+        if self.path == "/api/agent/take":
+            desk.take(page)
+            tell_agents(self.server.server_address[1])  # AI apps go to the copy whose window was used last
+            return self.reply(200, {})
+        if self.path == "/api/agent/wait":
+            if desk.page == page:
+                tell_agents(self.server.server_address[1], only_if_free=True)
+            return self.reply(200, desk.wait(page, self.on_the_line))
+        if self.path == "/api/agent/leave":
+            desk.leave(page)
+            return self.reply(200, {})
+        answer = body.get("answer")
+        if self.path != "/api/agent/answer" or not isinstance(answer, dict) or not isinstance(answer.get("text"), str):
+            return self.reply(400, {"error": "The request was not understood."})
+        desk.answer(str(body.get("id")), answer)
+        self.reply(200, {})
+
+    def on_the_line(self):
+        """Whether the page is still waiting for our answer."""
+        try:
+            return not select.select([self.connection], [], [], 0)[0] or bool(self.connection.recv(1, socket.MSG_PEEK))
+        except (OSError, ValueError):
+            return False
 
     def change_setup(self, body):
         """The setup screen's actions. Each answers with how things stand afterwards."""
@@ -303,7 +369,7 @@ def _number(text):
 
 
 @functools.lru_cache(maxsize=1)
-def picture():
+def page_icon():
     out = io.BytesIO()
     icon(128).save(out, "PNG")
     return out.getvalue()
@@ -316,6 +382,38 @@ def setup_view():
 def proof(question, key=KEY):
     """Shows we have the key, without showing the key."""
     return hmac.new(key.encode(), question.encode(), "sha256").hexdigest()
+
+
+def tell_agents(port, only_if_free=False):
+    """Leave word of where we are for mcp.py. Only if free: unless another copy that is still running has done so."""
+    file, now = toolkit.data_dir() / "agent.json", {"port": port, "key": AGENT_KEY}
+    found = toolkit.read_json(file)
+    if found == now or only_if_free and isinstance(found, dict) and is_open(found.get("port")):
+        return
+    with toolkit.only_one():
+        toolkit.save_json(file, now)
+
+
+def is_open(port):
+    if not isinstance(port, int) or not 0 < port < 65536:
+        return False
+    with socket.socket() as s:
+        s.settimeout(0.3)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def connecting():
+    """What someone pastes into their AI app so that it can start mcp.py."""
+    # Without -B, Python would save its cache inside the Mac app, whose signature covers every file in it.
+    command, args = sys.executable, ["-B", str(Path(__file__).resolve().parent / "mcp.py")]
+    # Windows: the quotes keep an & or ' in a path from ending it, and PowerShell from swallowing the two dashes.
+    windows = toolkit.SYSTEM == "windows"
+    line = f'"{command}" {args[0]} "{args[1]}"' if windows else shlex.join([command, *args])
+    then = '"--"' if windows else "--"
+    return dict(
+        command=command, args=args, moved="/AppTranslocation/" in command,
+        config=json.dumps({"mcpServers": {"watch-this": {"command": command, "args": args}}}, indent=2, ensure_ascii=False),
+        lines=dict(claude=f"claude mcp add --scope user watch-this {then} {line}", codex=f"codex mcp add watch-this {then} {line}", gemini=f"gemini mcp add -s user watch-this {line}"))
 
 
 def running_file():

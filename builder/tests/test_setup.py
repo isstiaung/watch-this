@@ -442,6 +442,26 @@ class Requests(Computer):
                 design = {**catalog.PRESETS["neon_chakra"], part: odd}
                 self.assertIn(self.post("/api/export", dict(design=design, watch="nope"))[0].status, (400, 500), (part, odd))
 
+    def test_a_shared_face_is_checked_before_it_opens(self):
+        good = catalog.PRESETS["field"]
+        answer, text = self.post("/api/check", dict(design=dict(good, extra="<script>")))
+        self.assertEqual((answer.status, json.loads(text)), (200, good))
+        for part in (dict(name="<b>"), dict(layout="hologram"), dict(moves={"Date": [999, 1]}), dict(colours={"main": "red"}), dict(slots={"Left": "nothing"})):
+            self.assertEqual(self.post("/api/check", dict(design={**good, **part}))[0].status, 400, part)
+
+    def test_the_store_tells_two_people_with_the_same_face_apart(self):
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+        marks = []
+        for who in ("one", "one", "two"):
+            file = self.data / f"{who}.der"
+            if not file.exists():
+                file.write_bytes(rsa.generate_private_key(65537, 2048).private_bytes(Encoding.DER, PrivateFormat.PKCS8, NoEncryption()))
+            with mock.patch.object(toolkit, "need", return_value=file):
+                marks.append(toolkit.key_mark())
+        self.assertEqual(marks[0], marks[1])
+        self.assertNotEqual(marks[0], marks[2])
+
     def test_odd_requests(self):
         for path, body, status in (("/api/setup", dict(item="java", path=5), 400), ("/api/setup", dict(item=[], path="/"), 400),
                                    ("/api/setup", [], 400), ("/api/nope", {}, 404), ("/api/setup/nope", {}, 404),

@@ -8,8 +8,8 @@ import Toybox.Timer;
 import Toybox.WatchUi;
 
 // The face engine. It holds no design decisions: the exporter generates Cfg
-// (colours, effects and sizes in this watch's pixels) and Layout (which parts to
-// draw and where), and copies in only the time style and parts the face uses.
+// (colours, effects and sizes in this watch's pixels), Layout (which parts to
+// draw and where) and Rules (what changes their colours), and copies in only the time style and parts the face uses.
 // builder/web/preview.js draws the same thing in the browser; change both together.
 class FaceView extends WatchUi.WatchFace {
     private const DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
@@ -78,6 +78,8 @@ class FaceView extends WatchUi.WatchFace {
         var clock = System.getClockTime();
         dc.setColor(Cfg.BG, Cfg.BG);
         dc.clear();
+        _metrics.tick(clock.min);
+        Rules.apply(_metrics, clock.hour);
 
         if (_burnIn && _screen == RESTING) {
             // Hairlines that move a little every minute: few pixels are lit, and
@@ -87,18 +89,17 @@ class FaceView extends WatchUi.WatchFace {
             return;
         }
 
-        _metrics.tick(clock.min);
+        Layout.under(dc);
         var awake = _screen != RESTING;
-        var accent = accentNow();
         var critical = System.getSystemStats().battery < CRITICAL_BATTERY;
         var litTicks = Wake.litTicks(_left);
         if (Cfg.RING || litTicks >= 0) {
             var runner = Cfg.RUNNER && Cfg.RING_RUNNER && awake;
-            drawMinuteTrack(dc, clock.min, runner ? clock.sec : -1, litTicks, accent);
+            drawMinuteTrack(dc, clock.min, runner ? clock.sec : -1, litTicks);
         }
         drawDate(dc);
         Layout.draw(dc, _metrics, critical && awake && clock.sec % 2 == 1);
-        TimeStyle.draw(dc, clock, _left, critical, accent, awake);
+        TimeStyle.draw(dc, clock, _left, critical, Cfg.ACCENT, awake);
 
         if (_screen == WAKING) {
             _left--;
@@ -108,18 +109,10 @@ class FaceView extends WatchUi.WatchFace {
         }
     }
 
-    private function accentNow() as Number {
-        var stress = Cfg.STRESS_ACCENT ? _metrics.number(Metrics.STRESS) : null;
-        if (stress == null || stress <= 50) {
-            return Cfg.ACCENT;
-        }
-        return stress <= 75 ? Cfg.ACCENT_MID : Cfg.ACCENT_HIGH;
-    }
-
     // Sixty ticks; minutes already passed are lit and the current one stands
     // out, so the ring reads like a minute hand. -1 hides the seconds runner.
     private function drawMinuteTrack(dc as Dc, minute as Number, second as Number,
-                                     litTicks as Number, accent as Number) as Void {
+                                     litTicks as Number) as Void {
         var c = Cfg.SIZE / 2;
         var outer = c - 1;
         for (var i = 0; i < 60; i++) {
@@ -131,7 +124,7 @@ class FaceView extends WatchUi.WatchFace {
                 colour = i < litTicks ? Cfg.MAIN : Cfg.TRACK;
                 bold = major || i == litTicks - 1;
             } else if (i == second) {
-                colour = accent;
+                colour = Cfg.ACCENT;
                 inner = outer - Draw.px(15);
                 bold = true;
             } else if (i == minute) {

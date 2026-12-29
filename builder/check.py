@@ -1,9 +1,9 @@
 """Check the builder. Usage: tools/.venv/bin/python builder/check.py [--all]
 
-  1. setup, on pretend computers with things missing or broken (needs a JDK, not just Java)
+  1. setup, on pretend computers with things missing or broken (needs a JDK, not just Java), what the exporter refuses, and AI apps
   2. the page's logic: state machines, positions, overlaps, memory (needs Node)
   3. the exporter accepts every design the page can produce
-  4. every preset compiles; with --all, a face for every supported watch (3 minutes)
+  4. every preset compiles, and one packages for Garmin's store; with --all, a face for every supported watch (3 minutes)
 
 The costs in web/memory.js are the one thing not checked here. To measure them
 again, print System.getSystemStats().usedMemory at the end of onUpdate in
@@ -26,13 +26,22 @@ import server
 HERE = Path(__file__).resolve().parent
 
 
+def agreed():
+    """Things the page works out for itself, as the exporter works them out."""
+    looks = [{"then": then, "colour": colour} for then in catalog.THEN for colour in ("FFFFFF", "FF5500", "00AAFF", "120F80")]
+    boxes = [(dict(wide=w, high=h, size=size, x=x, y=90), watch) for w, h in ((400, 300), (31, 400), (1, 1)) for size in (24, 131, 280) for x in (0, 139)
+             for watch in {w["size"]: w for w in catalog.watches().values()}.values()]
+    return dict(rules=[dict(colours=p["colours"], rule=r, expected=export.rule_colours(p, r)) for p in catalog.PRESETS.values() for r in looks],
+                pictures=[dict(picture=p, watch=w, expected=export.picture_box({"picture": p}, w)) for p, w in boxes])
+
+
 def page_logic(tmp):
     facts, designs = Path(tmp) / "facts.json", Path(tmp) / "designs.json"
     moved = [dict(p, moves={"Date": [131, 77], "Top": [99, 201]}) for p in catalog.PRESETS.values()]
     sizes = sorted({w["size"] for w in catalog.watches().values()})
     facts.write_text(json.dumps(dict(catalog=server.catalog_payload(), pixels=[
         dict(design=d, size=s, expected=catalog.layout_pixels(d, s))
-        for d in [*catalog.PRESETS.values(), *moved] for s in sizes])))
+        for d in [*catalog.PRESETS.values(), *moved] for s in sizes], **agreed())))
     run = subprocess.run(["node", "--test", *sorted(map(str, (HERE / "tests").glob("*.mjs")))],
                          env={**os.environ, "BUILDER_FACTS": str(facts), "BUILDER_DESIGNS": str(designs)},
                          capture_output=True, text=True)
@@ -63,14 +72,18 @@ def compiles(everything):
     if bad:
         sys.exit("\n".join(bad))
     print(f"ok  {len(jobs)} faces compile ({time.time() - start:.0f} s)")
+    assert export.store(presets[0], ids[0]).startswith(b"7z\xbc\xaf\x27\x1c"), "Garmin's store takes 7-Zip packages"
+    print("ok  a face packages for Garmin's store")
 
 
 if __name__ == "__main__":
-    setup = subprocess.Popen([sys.executable, HERE / "tests/test_setup.py"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    python = {name: subprocess.Popen([sys.executable, HERE / f"tests/test_{name}.py"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+              for name in ("setup", "export", "agent")}
     with tempfile.TemporaryDirectory() as folder:
         page_logic(folder)
-    said, _ = setup.communicate()
-    if setup.returncode:
-        sys.exit(said)
-    print("ok  setup:", said.split("Ran ")[1].split()[0], "tests")
+    for name, run in python.items():
+        said, _ = run.communicate()
+        if run.returncode:
+            sys.exit(said)
+        print(f"ok  {name}:", said.split("Ran ")[1].split()[0], "tests")
     compiles("--all" in sys.argv)

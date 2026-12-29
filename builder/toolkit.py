@@ -6,6 +6,7 @@ they have been run.
 """
 import contextlib
 import functools
+import hashlib
 import json
 import os
 import platform
@@ -370,6 +371,13 @@ def choose(item, typed):
             now.pop(item, None)
             save_json(data_dir() / "settings.json", {**now, item: str(path)} if path else now)
         return refresh()
+
+
+def key_mark():
+    """Tells one signing key from another without giving any of it away: a fingerprint of its public half."""
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_der_private_key
+    public = load_der_private_key(need("key").read_bytes(), password=None).public_key()
+    return hashlib.sha256(public.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)).hexdigest()
 
 
 def make_key():

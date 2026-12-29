@@ -54,23 +54,25 @@ module Draw {
         if (align == 0) {
             x -= (box + gap + dc.getTextWidthInPixels(text, valueFont)) / 2;
         }
-        icon(dc, id, align > 0 ? x - box : x, y, flash);
+        icon(dc, metrics, id, align > 0 ? x - box : x, y, flash);
         ink(dc, valueColour(metrics, id));
         dc.drawText(align > 0 ? x - box - gap : x + box + gap, y, valueFont, text,
             (align > 0 ? Graphics.TEXT_JUSTIFY_RIGHT : Graphics.TEXT_JUSTIFY_LEFT) | VCENTER);
     }
 
-    function icon(dc as Dc, id as Number, x as Number, y as Number, flash as Boolean) as Void {
+    function icon(dc as Dc, metrics as Metrics, id as Number, x as Number, y as Number, flash as Boolean) as Void {
         var centre = x + Cfg.ICON / 2;
+        var changed = Rules.colourOf(id);
         if (id == Metrics.BATTERY) {
             batteryIcon(dc, x, y, flash);
         } else if (id == Metrics.VO2) {
             // No icon reads as VO2 max at this size, so it keeps a short legend.
-            ink(dc, Cfg.MAIN);
+            ink(dc, changed != null ? changed : Cfg.MAIN);
             dc.drawText(centre, y, labelFont, "O2", MIDDLE);
         } else {
-            ink(dc, id == Metrics.HEART ? Cfg.ALERT : Cfg.MAIN);
-            dc.drawText(centre, y, iconFont, (Cfg.ICONS as Array<String>)[id], MIDDLE);
+            ink(dc, changed != null ? changed : (id == Metrics.HEART ? Cfg.ALERT : Cfg.MAIN));
+            dc.drawText(centre, y, iconFont, id == Metrics.WEATHER ? metrics.sky(System.getClockTime().hour)
+                : (Cfg.ICONS as Array<String>)[id], MIDDLE);
         }
     }
 
@@ -91,6 +93,10 @@ module Draw {
     }
 
     function valueColour(metrics as Metrics, id as Number) as Number {
+        var changed = Rules.colourOf(id);
+        if (changed != null) {
+            return changed;
+        }
         var number = metrics.number(id);
         if (number != null && id == Metrics.BATTERY && number <= 20) {
             return Cfg.ALERT;

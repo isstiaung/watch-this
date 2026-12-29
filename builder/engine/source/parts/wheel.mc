@@ -28,7 +28,7 @@ module Wheel {
             dc.fillCircle(x + Cfg.WHEEL_DOTS * Math.cos(between),
                           y - Cfg.WHEEL_DOTS * Math.sin(between), Draw.pen(1));
         }
-        Draw.icon(dc, id, x - Cfg.ICON / 2, y, false);
+        Draw.icon(dc, metrics, id, x - Cfg.ICON / 2, y, false);
         Draw.ink(dc, Draw.valueColour(metrics, id));
         dc.drawText(x, y + Cfg.WHEEL_TEXT, Draw.valueFont, metrics.text(id), Draw.MIDDLE);
     }
