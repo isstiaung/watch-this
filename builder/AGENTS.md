@@ -3,7 +3,7 @@
 A local web page that designs Garmin watch faces and compiles them to `.prg` files.
 
 ```
-tools/.venv/bin/python builder/server.py         # run it (http://localhost:8280)
+tools/.venv/bin/python builder/server.py         # run it (it prints its address)
 tools/.venv/bin/python builder/check.py          # run after every change, about 15 s
 tools/.venv/bin/python builder/check.py --all    # also compile for all 117 watches, about 2 min
 tools/.venv/bin/python builder/export.py --list  # presets and watches; without --list, compiles one
@@ -35,6 +35,7 @@ The page changes state only through `update(catalog, state, event)` in `web/stat
 - `tool`: `data`, or `arrange` with a selected part and perhaps a drag. A drag is not saved until it is dropped.
 - `screen`: `raised`, `waking` (frames left), `resting`, `low`.
 - `job`: `idle`, `building`, `done`, `failed`. One build at a time.
+- `lost` and `trouble` are kept apart from `job`, so no notice hides another. Anything that drops a design must go through `lose()`.
 - History: `past`, `design`, `future`. Edits sharing a tag, like typing a name, undo together.
 
 The watch has its own in `FaceView.mc`: `RESTING`, `WAKING`, `AWAKE`, changed only in `enter()`.
@@ -50,8 +51,9 @@ read and drive the page without clicking.
 - `?data=worst`, `empty`, `one` and `many` show awkward cases. They are never saved.
 - Old saved designs must keep loading: extend `upgrade()` in both `catalog.py` and `state.js`.
 - The server listens on this computer only. Garmin's licence does not allow hosting its compiler for others.
-- Every request that changes or runs something is a POST through `web/api.js`, which adds a token other websites can't read. A GET must never do either.
-- `browser_key()` keeps other accounts on the same computer out. Opening the browser shows it in the process list for a moment, so it is not proof against someone watching for it.
+- Whoever holds the server's `KEY` can run programs as the user, so other websites and other accounts on the same computer must never get it. It is new at each start. It travels after the `#` in the address and then in the `X-Key` header (`web/api.js`), never in a cookie, a page we serve or a command line.
+- Everything under `/api/` needs the key, except `/api/about`. Anything that changes or runs something is a POST; a GET must never do either.
+- Leave the port to chance. Another account can leave a page waiting on a port it knows we will use.
 - Saves send only what changed (`toSave()` in `state.js`), because two windows can share one designs file.
 - Run programs through `toolkit.run()` or with a list of arguments. Never use a shell.
 - `developer_key.der` signs every face. Never publish it, log it or send it to the page, and never write over one.

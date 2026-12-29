@@ -8,7 +8,7 @@ It makes faces for 117 round Garmin watches. All of them compile, and I've looke
 
 ## Run it
 
-You need [Python](https://www.python.org/downloads/) 3.9 or newer. A Mac with Apple's command line tools already has it.
+You need [Python](https://www.python.org/downloads/) 3.11 or newer. The one that comes with Apple's command line tools is older. To check yours, run `python3 --version`.
 
 On a Mac:
 
@@ -32,7 +32,7 @@ tools\.venv\Scripts\python builder\server.py
 
 If Windows can't find `py`, use `python` in its place.
 
-It opens in your browser. The first time, a setup screen looks for what it needs and helps you get what's missing:
+It opens in your browser. If it doesn't, open the address it prints. The first time, a setup screen looks for what it needs and helps you get what's missing:
 
 - **Java**, which Garmin's compiler runs on.
 - **Garmin's SDK and watch files.** You download these from Garmin yourself, because their licence doesn't let me include them.

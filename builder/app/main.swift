@@ -7,7 +7,11 @@ let name = Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "Watch Face
 
 final class Builder: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKDownloadDelegate {
     private var window: NSWindow!
-    private let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    private let web: WKWebView = {
+        let settings = WKWebViewConfiguration()
+        settings.websiteDataStore = .nonPersistent()  // the address and key are new each time, so there is nothing to keep
+        return WKWebView(frame: .zero, configuration: settings)
+    }()
     private let server = Process()
     private var said = ""  // the end of what the server wrote to its error output
     private let lifeline = Pipe()  // the server stops when this closes

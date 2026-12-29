@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { EVENTS, initial, inLayout, openable, refusal, replaces, shown, source, toSave, update, upgrade, usable, WAKE_FRAMES, watchOf } from "../web/state.js";
+import { EVENTS, everyFace, initial, inLayout, refusal, shown, sortFaces, source, toSave, update, upgrade, usable, WAKE_FRAMES, watchOf } from "../web/state.js";
 
 const { catalog } = JSON.parse(readFileSync(process.env.BUILDER_FACTS, "utf8"));
 const start = () => initial(catalog, null);
@@ -110,7 +110,7 @@ test("no sequence of events reaches a broken state", () => {
       "drag.move": { at: [random(400) - 60, random(400) - 60] }, "part.nudge": { dx: random(21) - 10, dy: random(21) - 10 },
       "part.reset": { name: any(["Date", ...places]) }, "screen.set": { mode: any(["raised", "resting", "low"]) },
       "job.start": { action: any(["export", "simulate"]) }, "job.done": { file: "a.prg" }, "job.fail": { message: "no" },
-      "saved.add": { design: s.design }, "saved.keep": { design: s.design }, "saved.sync": { saved: s.saved }, "saved.remove": { name: any(["A", "Bb", "Night 2"]) },
+      "saved.add": { design: s.design }, "saved.keep": { design: s.design }, "saved.sync": { saved: s.saved, hidden: {} }, "save.fail": { message: "no" }, "saved.remove": { name: any(["A", "Bb", "Night 2"]) },
     }[type];
     s = run(s, { type, ...detail });
     assert.ok(usable(catalog, s.design), `${type} left an unusable design`);
@@ -147,30 +147,69 @@ test("faces from a newer version are not opened, and not removed", () => {
   const file = { Mine: catalog.presets.field, Newer: { ...catalog.presets.field, layout: "hexagon" } };
   const s = initial(catalog, { design: catalog.presets.field, saved: file });
   assert.deepEqual(Object.keys(s.saved), ["Mine"]);
-  assert.deepEqual(Object.keys(openable(catalog, file)), ["Mine"]);
-  assert.deepEqual(toSave(s, s.saved).remove, []);
+  assert.deepEqual(sortFaces(catalog, file).hidden, { Newer: file.Newer });
+  const known = everyFace(s);
+  assert.deepEqual([toSave(s, known).set, toSave(s, known).remove], [{}, []]);
+  // A face saved under its name takes the name; the newer one is kept beside it.
+  const mine = { ...catalog.presets.pulse, name: "Newer" }, after = toSave(run(s, { type: "saved.add", design: mine }), known);
+  assert.deepEqual(after.set, { Newer: mine, "Newer 2": file.Newer });
+  assert.deepEqual(after.remove, []);
 });
 
-test("a removed face can be put back", () => {
-  const face = { ...catalog.presets.field, name: "Keep Me" }, s = run(start(), { type: "saved.add", design: face }, { type: "saved.remove", name: "Keep Me" });
-  assert.deepEqual([Object.keys(s.saved), s.job.phase], [[], "removed"]);
-  assert.deepEqual(run(s, { type: "saved.keep", design: s.job.design }).saved, { "Keep Me": face });
-  const busy = run(start(), { type: "saved.add", design: face }, { type: "job.start", action: "export" }, { type: "saved.remove", name: "Keep Me" });
-  assert.equal(busy.job.phase, "building");
+test("an open design from a newer version is kept as a face", () => {
+  const open = { ...catalog.presets.field, name: "Field Notes", layout: "hexagon" };
+  const s = initial(catalog, { design: open, saved: { "Field Notes": catalog.presets.pulse } });
+  assert.equal(s.design.name, "Neon Chakra");
+  assert.deepEqual(toSave(s, { "Field Notes": catalog.presets.pulse }).set, { "Field Notes 2": open });
+  assert.deepEqual(Object.keys(initial(catalog, { design: open, saved: { Same: open } }).hidden), ["Same"]);
+});
+
+test("a face can have any name an object already knows", () => {
+  const face = { ...catalog.presets.field, name: "constructor" }, s = run(start(), { type: "saved.add", design: face });
+  assert.deepEqual(toSave(s, {}).set, { constructor: face });
+  assert.deepEqual(toSave(run(s, { type: "saved.remove", name: "constructor" }), { constructor: face }).remove, ["constructor"]);
 });
 
 test("nothing made by hand is dropped without a way back", () => {
-  const mine = { ...catalog.presets.field, name: "Mine", wake: "sweep" };
+  const mine = { ...catalog.presets.field, name: "Mine", wake: "sweep" }, other = { ...catalog.presets.field, name: "Other", wake: "none" };
+  const names = (s) => Object.keys(s.saved), lost = (s) => s.lost.map((l) => `${l.why} ${l.design.name}`);
+  const keep = (s, n = 0) => run(s, { type: "saved.keep", design: s.lost[n].design });
+
   const edited = run(start(), { type: "design.open", design: mine });
-  assert.equal(edited.job.phase, "idle", "leaving an untouched preset says nothing");
+  assert.deepEqual(edited.lost, [], "leaving an untouched preset says nothing");
   const left = run(edited, { type: "design.open", design: catalog.presets.pulse });
-  assert.deepEqual(left.job, { phase: "left", design: mine });
-  assert.deepEqual(run(left, { type: "saved.keep", design: left.job.design }).saved, { Mine: mine });
-  const other = { ...mine, name: "MINE", wake: "none" }, saved = run(start(), { type: "saved.add", design: mine });
-  assert.deepEqual(replaces(saved, other), mine);
-  const both = run(saved, { type: "saved.add", design: other }, { type: "saved.keep", design: mine });
-  assert.deepEqual(Object.keys(both.saved), ["MINE", "Mine 2"]);
-  assert.equal(replaces(saved, mine), null, "exporting the same thing again replaces nothing");
-  const long = { ...mine, name: "x".repeat(24) }, full = run(start(), { type: "saved.add", design: long });
-  assert.equal(Object.keys(run(full, { type: "saved.keep", design: { ...long, wake: "none" } }).saved)[1].length, 24);
+  assert.deepEqual(left.lost, [{ why: "left", design: mine }]);
+  assert.deepEqual([keep(left).saved, keep(left).lost], [{ Mine: mine }, []]);
+  assert.deepEqual(run(left, "undo").lost, [], "undo brings it back, so it isn't lost");
+
+  // Two removals, while exporting: both can come back.
+  const both = run(start(), { type: "saved.add", design: mine }, { type: "saved.add", design: other });
+  const gone = run(both, { type: "job.start", action: "export" }, { type: "saved.remove", name: "Mine" }, { type: "saved.remove", name: "Other" });
+  assert.deepEqual([gone.job.phase, lost(gone)], ["building", ["removed Other", "removed Mine"]]);
+  assert.deepEqual(names(keep(keep(gone))).sort(), ["Mine", "Other"]);
+  assert.equal(run(gone, { type: "saved.remove", name: "constructor" }), gone);
+  assert.deepEqual(run(gone, { type: "saved.sync", saved: { Mine: mine }, hidden: {} }).lost.length, 1, "another window put one back");
+
+  // Another window may have saved the same name in other capitals.
+  const twins = run(start(), { type: "saved.sync", saved: { Dusk: { ...mine, name: "Dusk" }, dusk: { ...other, name: "dusk" } }, hidden: {} });
+  const one = run(twins, { type: "saved.add", design: { ...mine, name: "DUSK", wake: "none", layout: mine.layout } });
+  assert.deepEqual([names(one), lost(one)], [["DUSK"], ["replaced Dusk", "replaced dusk"]]);
+  assert.deepEqual(names(keep(keep(one))), ["DUSK", "Dusk 2", "dusk 3"]);
+  assert.deepEqual(run(both, { type: "saved.add", design: mine }).lost, [], "exporting the same thing again replaces nothing");
+  const long = { ...mine, name: "x".repeat(24) };
+  assert.equal(names(keep(run(start(), { type: "saved.add", design: long }, { type: "saved.add", design: { ...long, wake: "none" } })))[1].length, 24);
+});
+
+test("saving trouble stays until saving works, and touches nothing else", () => {
+  const s = run(start(), { type: "saved.add", design: catalog.presets.pulse }, { type: "saved.remove", name: catalog.presets.pulse.name }, { type: "save.fail", message: "disk full" });
+  assert.equal(run(s, { type: "save.fail", message: "disk full" }), s);
+  assert.deepEqual([run(s, "job.dismiss", "lost.dismiss").trouble, run(s, "save.done").trouble], ["disk full", null]);
+  assert.equal(run(s, "save.done").lost.length, 1);
+});
+
+test("a window that reloads keeps its own open design", () => {
+  const mine = { ...catalog.presets.field, name: "Mine" }, theirs = { ...catalog.presets.pulse, name: "Theirs" };
+  assert.equal(initial(catalog, { design: theirs, saved: {} }, mine).design.name, "Mine");
+  assert.equal(initial(catalog, { design: theirs, saved: {} }, { layout: "hexagon" }).design.name, "Theirs");
+  assert.ok(initial(catalog, { design: { ...theirs, layout: "hexagon" }, saved: {} }, mine).hidden.Theirs, "an unreadable one is still kept");
 });

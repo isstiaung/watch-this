@@ -10,7 +10,6 @@ import json
 import os
 import platform
 import re
-import secrets
 import shutil
 import subprocess
 import sys
@@ -66,19 +65,36 @@ def read_json(path):
         return None
 
 
-def save_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _own_folder(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def set_aside(path):
+    """Rename a file that can't be used, so it is out of the way but not lost."""
+    name, n = f"{path.stem}-damaged-{time.strftime('%Y%m%d-%H%M%S')}", 1
+    while (to := path.with_name(f"{name}{f'-{n}' if n > 1 else ''}{path.suffix}")).exists():
+        n += 1
+    path.rename(to)
+
+
+def save(path, text):
+    """Write a file that only this person can read."""
     # Written beside the old file and swapped in, so a crash cannot leave half a file.
     draft = path.with_suffix(f".{os.getpid()}-{threading.get_ident()}.tmp")
-    draft.write_text(json.dumps(value, indent=1), encoding="utf-8")
+    draft.unlink(missing_ok=True)
+    _create(draft, text.encode())
     draft.replace(path)
+
+
+def save_json(path, value):
+    save(path, json.dumps(value, indent=1))
 
 
 @contextlib.contextmanager
 def only_one():
     """Hold this while changing a saved file: the app and a browser each run their own server."""
-    data_dir().mkdir(parents=True, exist_ok=True)
-    with open(data_dir() / "lock", "a+b") as file:
+    _own_folder(data_dir())
+    with os.fdopen(os.open(data_dir() / "lock", os.O_RDWR | os.O_CREAT, 0o600), "r+b") as file:
         if SYSTEM == "windows":
             import msvcrt
             file.seek(0)
@@ -96,26 +112,11 @@ def only_one():
 
 def _create(path, content):
     """Write a new file only this person can read. Fails if there is one already."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    _own_folder(path.parent)
     file = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     with os.fdopen(file, "wb") as out:
         out.write(content)
 
-
-def browser_key():
-    """What a browser must present before we answer it. Other people's accounts on this computer can reach
-    our port, but they can't read this file."""
-    return _browser_key(data_dir() / "browser_key")
-
-
-@functools.lru_cache
-def _browser_key(path):
-    with only_one():
-        if path.exists() and len(path.read_text().strip()) < 32:
-            path.unlink()  # cut short by a crash; an empty key would let anyone in
-        if not path.exists():
-            _create(path, secrets.token_urlsafe(24).encode())
-        return path.read_text().strip()
 
 def settings():
     saved = read_json(data_dir() / "settings.json") or {}
@@ -382,17 +383,16 @@ def make_key():
         der = rsa.generate_private_key(65537, 4096).private_bytes(
             serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
         with only_one():
-            # Another window may have made one while we waited.
-            with contextlib.suppress(ToolError):
-                try_key(path)
-                return refresh()
-            if path.exists():
-                path.rename(path.with_name(f"developer_key-damaged-{time.strftime('%Y%m%d-%H%M%S')}.der"))
-            # Finished under another name first, so a crash can't leave half a key.
-            draft = path.with_suffix(".tmp")
-            draft.unlink(missing_ok=True)
-            _create(draft, der)
-            draft.rename(path)
+            try:
+                try_key(path)  # another window may have made one while we waited
+            except ToolError:
+                if path.exists():
+                    set_aside(path)
+                # Finished under another name first, so a crash can't leave half a key.
+                draft = path.with_suffix(".tmp")
+                draft.unlink(missing_ok=True)
+                _create(draft, der)
+                draft.rename(path)
             now = settings()
             if now.pop("key", None):  # the one chosen before is what's broken
                 save_json(data_dir() / "settings.json", now)

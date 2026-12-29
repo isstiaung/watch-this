@@ -1,7 +1,7 @@
 // The setup screen: what's on this computer, what's missing, and how to get it.
 // The server does all the looking and testing (toolkit.py). This page shows its answer.
 
-import { post } from "/api.js";
+import { get, post } from "/api.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -53,7 +53,7 @@ async function ask(busy, path, body) {
   state.asked++;
   render();
   try {
-    const response = path === null ? await fetch("/api/setup") : await post(path, body);
+    const response = path === null ? await get("/api/setup") : await post(path, body);
     const answer = await response.json();
     if (!response.ok) throw new Error(answer.error);
     if (answer.items) {
@@ -62,7 +62,7 @@ async function ask(busy, path, body) {
     }
     return answer;
   } catch (e) {
-    return { error: e instanceof TypeError ? "The app has stopped. Open it again, then reload this page." : e.message };
+    return { error: e instanceof TypeError ? "The app has stopped. Start it again, and carry on in the page it opens." : e.message };
   } finally {
     state.busy = null;
     render();

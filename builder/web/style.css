@@ -103,9 +103,13 @@ ul { list-style: none; padding: 0; }
 .watch { flex: 0 1 340px; }
 .history { display: flex; margin-right: auto; }
 
-/* ---- notice: the result of an export, under the button that asked for it ---- */
+/* ---- notices: saving trouble, the result of an export, and lost designs, under the buttons that cause them ---- */
+.notices {
+  position: fixed; z-index: 4; top: 72px; right: 16px; width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 88px);
+  display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+}
 .notice {
-  position: fixed; z-index: 4; top: 72px; right: 16px; width: min(380px, calc(100vw - 32px)); max-height: 60vh; overflow: auto;
+  flex: 0 1 auto; min-height: 64px; overflow: auto; pointer-events: auto;
   padding: 16px 18px; border-radius: 12px; background: var(--raise); box-shadow: var(--shadow);
   transform-origin: calc(100% - 40px) 0;
   transition: opacity 180ms var(--out), transform 180ms var(--out);
@@ -116,6 +120,10 @@ ul { list-style: none; padding: 0; }
 .notice pre { font: inherit; color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .notice ol { padding-left: 1.2em; margin: 8px 0 0; display: grid; gap: 4px; }
 .notice .link { display: inline-block; margin: 12px 14px 0 0; }
+.notice p { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin: 0; }
+.notice p + p { margin-top: 8px; }
+.notice p span { min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+.notice p .link { flex: none; margin: 0; }
 
 /* ---- panes ---- */
 main { display: grid; grid-template-columns: 216px minmax(0, 1fr) 336px; }
@@ -272,7 +280,7 @@ button.spot:focus-visible::before { border-color: #fff; box-shadow: 0 0 0 2px va
 }
 
 /* ---- sizes ---- */
-@media (min-width: 1081px) and (min-height: 660px) {
+@media (min-width: 1081px) {
   body { height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
   main { min-height: 0; }
   .library, .stage, .inspector { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
@@ -300,7 +308,8 @@ button.spot:focus-visible::before { border-color: #fff; box-shadow: 0 0 0 2px va
   .history { margin: 0; }
   .watch { flex: 1 1 100%; order: 1; }
   .bar .button { order: 2; flex: 1; }
-  .notice { top: auto; bottom: 16px; transform-origin: 50% 100%; }
+  .notices { top: auto; bottom: 16px; }
+  .notice { transform-origin: 50% 100%; }
   .views .segmented { flex: 1 1 auto; }
   .views .segmented button { flex: 1; text-align: center; }
   .stage { padding: 16px; }

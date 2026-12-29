@@ -1,11 +1,11 @@
 // The page: turns state into DOM, and clicks, drags and keys into events.
 // What can happen, and when, is decided in state.js.
 
-import { post } from "/api.js";
+import { get, need, post } from "/api.js";
 import { drawFace } from "/preview.js";
 import { boxes, clamp, movable, outer, positionOf, problems, snap } from "/geometry.js";
 import { memoryUse } from "/memory.js";
-import { EVENTS, initial, inLayout, openable, refusal, replaces, shown, source, toSave, update, WAKE_FRAME_MS, watchOf } from "/state.js";
+import { EVENTS, everyFace, initial, inLayout, refusal, shown, sortFaces, source, toSave, update, WAKE_FRAME_MS, watchOf } from "/state.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -33,23 +33,29 @@ function sync(parent, items, key, create, change) {
 }
 
 $("brand").insertAdjacentHTML("beforeend", await (await fetch("/logo.svg")).text());
-const catalog = await (await fetch("/api/catalog")).json();
+const catalog = await need("/api/catalog");
 await Promise.all(["16px FaceText", "600 16px Rajdhani"].map((f) => document.fonts.load(f))
   .concat(document.fonts.load("16px FaceIcons", "\ue2a8")));
 
 const test = new URLSearchParams(location.search).get("data");
 let damaged = null;  // the folder of a designs file that could not be read
-let state = test === null ? initial(catalog, await remembered()) : (await import("/fixtures.js")).fixture(catalog, test);
+const loaded = test === null ? await remembered() : null;
+let state = test === null ? initial(catalog, loaded, ownDesign()) : (await import("/fixtures.js")).fixture(catalog, test);
 
 // ---- saving ----
 // Faces live in a file the builder keeps, so every browser and the app share them.
 
-let known = state.saved;  // the faces in the file, as far as this window knows
-let saving = null, unsaved = false;
+let known = everyFace(sortFaces(catalog, loaded?.saved));  // the faces in the file, as far as this window knows
+let fileId = loaded?.id;  // changes when the file is lost and a new one begun
+let timer = null;  // a save that is waiting its turn
 let sending = Promise.resolve();
 
+/** Windows share one file, so each also remembers its own open design. Otherwise a reload could show another window's. */
+function ownDesign() {
+  try { return JSON.parse(sessionStorage.getItem("design")); } catch { return null; }
+}
 async function remembered() {
-  let file = await (await fetch("/api/state")).json();
+  let file = await (await get("/api/state")).json();
   if (file?.damaged) [damaged, file] = [file.damaged, null];
   // The first version kept them in the browser: bring those over once.
   try {
@@ -65,44 +71,53 @@ async function remembered() {
   }
 }
 function saveSoon() {
-  clearTimeout(saving);
-  saving = setTimeout(saveNow, 250);
+  clearTimeout(timer);
+  timer = setTimeout(saveNow, 250);
 }
 /** One at a time, so an older save can't land after a newer one. */
 function saveNow() {
-  if (saving === null) return;
-  clearTimeout(saving);
-  saving = null;
+  if (timer === null) return;
+  clearTimeout(timer);
+  timer = null;
   sending = sending.then(() => sendChanges());
 }
 async function sendChanges(options) {
-  const sent = state.saved;
-  let why = "Open the app again, then reload this page.";
+  const sent = everyFace(state);
+  let why = "The app has stopped. Start it again, and carry on in the page it opens.";
   try {
-    const answer = await post("/api/state", toSave(state, known), options), { error } = await answer.json();
+    const answer = await post("/api/state", toSave(state, known), options), { error, id } = await answer.json();
     if (answer.ok) {
-      known = sent;
-      if (unsaved) send("job.dismiss");
-      unsaved = false;
+      const lost = fileId && id !== fileId && Object.keys(known).length;
+      known = lost ? {} : sent;
+      fileId = id;
+      if (lost) return sendChanges(options);  // that was a new file, so give it everything we have
+      send("save.done");
       return;
     }
     why = error;
   } catch { /* the server has stopped */ }
-  if (!unsaved) send("job.fail", { message: `Your changes aren't being saved\n${why}` });
-  unsaved = true;
+  send("save.fail", { message: why });
+  timer ??= setTimeout(saveNow, 5000);  // keep trying: it may come back
 }
 addEventListener("pagehide", () => {
-  if (saving !== null) sendChanges({ keepalive: true });  // no time to wait for a turn
-  clearTimeout(saving);
-  saving = null;
+  if (timer !== null) sendChanges({ keepalive: true });  // no time to wait for a turn
+  clearTimeout(timer);
+  timer = null;
 });
 // Another window may have added or removed faces while this one was in the background.
 addEventListener("focus", async () => {
-  if (test !== null || saving !== null || unsaved) return;
-  const file = await fetch("/api/state").then((r) => r.json()).catch(() => null);
-  if (!file?.saved || saving !== null || known !== state.saved) return;
-  send("saved.sync", { saved: openable(catalog, file.saved) });
-  known = state.saved;
+  if (test !== null || timer !== null) return;
+  const file = await get("/api/state").then((r) => r.json()).catch(() => null);
+  if (!file?.saved || timer !== null) return;
+  const faces = sortFaces(catalog, file.saved);
+  if (fileId && file.id !== fileId) {
+    // A new file, begun without ours: add what it has, then save what it lacks.
+    send("saved.sync", { saved: { ...faces.saved, ...state.saved }, hidden: { ...faces.hidden, ...state.hidden } });
+    saveSoon();
+  } else if (!Object.keys(toSave(state, known).set).length && !toSave(state, known).remove.length) {
+    send("saved.sync", faces);
+  } else return;
+  [known, fileId] = [everyFace(faces), file.id];
 });
 
 /** Every change to the app goes through here. */
@@ -121,6 +136,9 @@ function react(before) {
   if (waking && !ticking) ticking = setInterval(() => send("wake.tick"), WAKE_FRAME_MS);
   if (!waking && ticking) ticking = void clearInterval(ticking);
   if (test === null && ["watch", "design", "saved", "clock"].some((k) => state[k] !== before[k])) saveSoon();
+  if (test === null && state.design !== before.design) {
+    try { sessionStorage.setItem("design", JSON.stringify(state.design)); } catch { /* storage is off or full */ }
+  }
   render(before);
 }
 
@@ -153,6 +171,8 @@ function render(before) {
   if (changed("design")) renderChoices();
   if (changed("watch", "design")) renderMemory();
   if (changed("job")) renderNotice();
+  if (changed("lost")) renderLost();
+  if (changed("trouble")) renderTrouble();
   if (changed("screen", "values", "clock", "tool")) renderSwitches();
 }
 
@@ -173,26 +193,41 @@ function renderBar() {
   $("simulate").textContent = building === "simulate" ? "Opening…" : "Open in simulator";
 }
 
+const link = (textContent, ...event) => el("button", { type: "button", className: "link", textContent, onclick: () => send(...event) });
+
 function renderNotice() {
-  const { phase, action, file, message, setup, design, replaced } = state.job, notice = $("notice");
-  const choice = (textContent, ...event) => el("button", { type: "button", className: "link", textContent, onclick: () => send(...event) });
+  const { phase, action, file, message, setup } = state.job, notice = $("notice");
   notice.hidden = phase === "idle" || phase === "building";
   if (notice.hidden) return;
   notice.className = `notice ${phase}`;
   const [first, ...rest] = (message ?? "").split("\n");
   notice.replaceChildren(
-    ...(phase === "removed" ? [el("strong", { textContent: `Removed ${design.name}` })]
-      : phase === "left" ? [el("strong", { textContent: `${design.name.trim() || "The last design"} wasn't saved` })] : phase === "failed" ? [el("strong", { textContent: first }), ...(rest.length ? [el("pre", { textContent: rest.join("\n") })] : [])]
+    ...(phase === "failed" ? [el("strong", { textContent: first }), ...(rest.length ? [el("pre", { textContent: rest.join("\n") })] : [])]
       : action === "simulate" ? [el("strong", { textContent: "Loaded in Garmin's simulator" })]
         : [el("strong", { textContent: `${file} is in your downloads` }), el("ol", {},
           el("li", { textContent: /Mac/.test(navigator.userAgent) ? "Plug in the watch and open OpenMTP." : "Plug in the watch and open it in your file manager." }),
           el("li", { textContent: "Copy the file into GARMIN/APPS on the watch. Delete any older copy of this face there." }),
           el("li", { textContent: "Unplug it, then choose the face on the watch." }))]),
-    ...(phase === "removed" ? [choice("Put it back", "saved.keep", { design })] : []),
-    ...(phase === "left" ? [choice("Save it", "saved.keep", { design })] : []),
-    ...(replaced ? [choice(`Keep the earlier ${replaced.name} too`, "saved.keep", { design: replaced })] : []),
     ...(setup ? [el("a", { className: "link", href: "/setup", textContent: "Open setup" })] : []),
-    el("button", { type: "button", className: "link", textContent: "Close", onclick: () => send("job.dismiss") }));
+    link("Close", "job.dismiss"));
+}
+
+const LOST = {
+  removed: (name) => [`Removed ${name}`, "Put it back"],
+  left: (name) => [`${name} wasn't saved`, "Save it"],
+  replaced: (name) => [`Replaced the earlier ${name}`, "Keep both"],
+};
+function renderLost() {
+  $("lost").hidden = !state.lost.length;
+  $("lost").replaceChildren(...state.lost.map(({ why, design }) => {
+    const [says, offers] = LOST[why](design.name.trim() || "The last design");
+    return el("p", {}, el("span", { textContent: says }), link(offers, "saved.keep", { design }));
+  }), link("Close", "lost.dismiss"));
+}
+/** Stays until saving works again, so it can't be closed. */
+function renderTrouble() {
+  $("trouble").hidden = state.trouble === null;
+  $("trouble").replaceChildren(el("strong", { textContent: "Your changes aren't being saved" }), el("pre", { textContent: state.trouble ?? "" }));
 }
 
 async function run(action) {
@@ -212,14 +247,13 @@ async function run(action) {
     }
     if (action === "simulate") return send("job.done", {});
     const file = /filename="(.+?)"/.exec(response.headers.get("Content-Disposition"))[1];
-    const link = el("a", { href: URL.createObjectURL(await response.blob()), download: file });
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
-    const replaced = replaces(state, design);
+    const download = el("a", { href: URL.createObjectURL(await response.blob()), download: file });
+    download.click();
+    setTimeout(() => URL.revokeObjectURL(download.href), 10_000);
     send("saved.add", { design });
-    send("job.done", { file, replaced });
+    send("job.done", { file });
   } catch (e) {
-    send("job.fail", { message: e instanceof TypeError ? "The app has stopped\nOpen it again, then retry." : e.message });
+    send("job.fail", { message: e instanceof TypeError ? "The app has stopped\nStart it again, and carry on in the page it opens." : e.message });
   }
 }
 
@@ -552,6 +586,7 @@ addEventListener("keydown", (e) => {
   } else if (e.key === "Escape") {
     if (state.tool.drag) send("drag.cancel");
     else if (!["idle", "building"].includes(state.job.phase)) send("job.dismiss");
+    else if (state.lost.length) send("lost.dismiss");
     else if (state.palette) send("palette.toggle", { key: state.palette });
     else if (state.tool.mode === "arrange") send("tool.set", { mode: "data" });
   }

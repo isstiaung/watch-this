@@ -1,6 +1,8 @@
 """The watch face builder: a local web page plus what it asks for.
 
-Usage: tools/.venv/bin/python builder/server.py [--port 8280] [--no-open]
+Usage: tools/.venv/bin/python builder/server.py [--no-open]
+It takes a random free port. --port chooses one, but only use that on a computer
+you share with nobody: another account could leave a page waiting there for us.
 The Mac app runs this for you; it adds --app, which picks a free port and stops
 the server when the app goes away.
 
@@ -11,8 +13,11 @@ import argparse
 import errno
 import functools
 import hashlib
+import hmac
+import http.client
 import io
 import json
+import math
 import os
 import secrets
 import socket
@@ -21,7 +26,6 @@ import sys
 import threading
 import time
 import urllib.parse
-import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,7 +36,6 @@ import toolkit
 from app.make_logo import icon
 
 WEB = Path(__file__).resolve().parent / "web"
-COOKIE = "watch-this"
 PAGES = {"/": WEB / "index.html", "/setup": WEB / "setup.html"}
 POLICY = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
           "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -47,6 +50,7 @@ FILES = {
 }
 # What the product is called, everywhere it is shown. Nothing else depends on it.
 NAME = (Path(__file__).resolve().parent / "NAME").read_text(encoding="utf-8").strip()
+STRANGER = f"Open {NAME} from its app, or with the full address shown in your terminal."
 MAX_DESIGN = 20_000
 MAX_STATE = 2_000_000
 # Which code is running, so a copy started before an update can be told apart.
@@ -54,9 +58,9 @@ VERSION = hashlib.sha256(b"".join(
     p.read_bytes() for p in sorted(Path(__file__).parent.rglob("*")) if p.suffix in (".py", ".js", ".mc"))).hexdigest()[:12]
 
 
-# Pages carry this, and anything that changes or runs something must send it back.
-# Other websites can reach this port, but they can't read our pages to learn it.
-TOKEN = secrets.token_urlsafe(24)
+# Whoever sends this can run programs as us, so only the person who started us may have it. It is new each time, and
+# travels in the part of our address after the #, which browsers keep to themselves.
+KEY = secrets.token_urlsafe(24)
 
 
 def state_file():
@@ -75,19 +79,21 @@ def read_state():
 
 
 def save_state(change):
-    """Apply one window's changes to the designs file, leaving faces it didn't touch alone."""
+    """Apply one window's changes to the designs file, leaving faces it didn't touch alone.
+
+    Returns the file's id. A window that knew another id was looking at a file that is gone, and sends all it has."""
     file = state_file()
     with toolkit.only_one():
         now, damaged = read_state()
         if damaged:
-            # It can't be read, so the page began without it. Keep it: someone may be able to repair it.
-            file.replace(file.with_name(f"faces-damaged-{time.strftime('%Y%m%d-%H%M%S')}.json"))
-        now = now or {}
+            toolkit.set_aside(file)  # someone may be able to repair it
+        now = {"id": secrets.token_hex(8), **(now or {})}
         faces = {**now.get("saved", {}), **change["set"]}
         for name in change["remove"]:
             faces.pop(name, None)
         toolkit.save_json(file, {**now, "watch": change.get("watch"), "clock": change.get("clock"),
                                  "design": change["design"], "saved": faces})
+        return now["id"]
 
 
 @functools.lru_cache(maxsize=None)
@@ -189,12 +195,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host") in allowed and not elsewhere and (
             origin is None or origin.removeprefix("http://") in allowed)
 
-    def is_known(self):
-        """Whether this browser has been given our key."""
-        # Everything on localhost shares cookies, whatever its port. Python's own reader stops at the first odd one.
-        cookies = (c.strip().partition("=") for c in self.headers.get("Cookie", "").split(";"))
-        key = toolkit.browser_key().encode()
-        return any(name == COOKIE and secrets.compare_digest(value.encode(), key) for name, _, value in cookies)
+    def has_key(self):
+        return secrets.compare_digest(self.headers.get("X-Key", "").encode(), KEY.encode())
 
     def do_GET(self):
         """Pages and facts. Nothing here changes or starts anything."""
@@ -202,18 +204,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "Not allowed."})
         path, _, query = self.path.partition("?")
         if path == "/api/about":
-            return self.reply(200, {"app": "watch-face-builder", "version": VERSION})
-        given = urllib.parse.parse_qs(query).get("key", [""])[0]
-        if path == "/" and secrets.compare_digest(given.encode(), toolkit.browser_key().encode()):
-            return self.reply(302, b"", headers=[("Location", "/"), (
-                "Set-Cookie", f"{COOKIE}={given}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000")])
-        if not self.is_known():
-            return self.reply(403, f"Open {NAME} from its app, or with the full address shown in your terminal.".encode(),
-                              "text/plain; charset=utf-8")
+            return self.reply(200, {"proof": proof(urllib.parse.parse_qs(query).get("prove", [""])[0])})
+        # The pages are the same for everyone, as this code is public. What they show isn't.
+        if path.startswith("/api/") and not self.has_key():
+            return self.reply(403, {"error": STRANGER})
         if path == "/" and not toolkit.ready():
             return self.reply(302, b"", headers=[("Location", "/setup")])
         if path in PAGES:
-            page = PAGES[path].read_text(encoding="utf-8").replace("{{name}}", NAME).replace("{{token}}", TOKEN)
+            page = PAGES[path].read_text(encoding="utf-8").replace("{{name}}", NAME)
             return self.reply(200, page.encode(), "text/html; charset=utf-8",
                               [("Content-Security-Policy", POLICY), ("Referrer-Policy", "no-referrer")])
         if path == "/api/state":
@@ -231,7 +229,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {"error": "Not found."})
 
     def do_POST(self):
-        if not self.is_local() or not self.is_known() or self.headers.get("Content-Type") != "application/json":
+        if not self.is_local() or self.headers.get("Content-Type") != "application/json":
             return self.reply(403, {"error": "Not allowed."})
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -239,9 +237,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(413, {"error": "That design is too large."})
             # Read before refusing, or the connection is cut before the answer arrives.
             text = self.rfile.read(length)
-            if not secrets.compare_digest(self.headers.get("X-Token", "").encode(), TOKEN.encode()):
-                return self.reply(403, {"error": f"{NAME} was restarted\nReload this page, then try again."})
-            body = json.loads(text, parse_constant=_no_such_number)
+            if not self.has_key():
+                return self.reply(403, {"error": STRANGER})
+            body = json.loads(text, parse_constant=_number, parse_float=_number)
             if not isinstance(body, dict):
                 raise ValueError
         except (ValueError, RecursionError):
@@ -254,10 +252,9 @@ class Handler(BaseHTTPRequestHandler):
                         and isinstance(body.get("remove"), list) and all(isinstance(n, str) for n in body["remove"])):
                     return self.reply(400, {"error": "The request was not understood."})
                 try:
-                    save_state(body)
+                    return self.reply(200, {"id": save_state(body)})
                 except OSError as e:
                     return self.reply(500, {"error": f"{toolkit.data_dir()} can't be written to: {e.strerror}."})
-                return self.reply(200, {"ok": True})
             if self.path not in ("/api/export", "/api/simulate"):
                 return self.reply(404, {"error": "Not found."})
             design, watch = body.get("design"), str(body.get("watch"))
@@ -298,8 +295,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(e)})
 
 
-def _no_such_number(text):
-    raise ValueError(f"{text} is not JSON")
+def _number(text):
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError(f"{text} can't be written as JSON")
+    return number
 
 
 @functools.lru_cache(maxsize=1)
@@ -313,22 +313,43 @@ def setup_view():
     return dict(items=toolkit.status(), ready=toolkit.ready(), computer=toolkit.computer())
 
 
-def neighbour(url):
-    """What is already using our port: "same", "older" (another version) or "other"."""
-    def get(path):
-        try:
-            with urllib.request.urlopen(url + path, timeout=2) as reply:
-                return reply.read(4000)
-        except (OSError, ValueError):
-            return b""
+def proof(question, key=KEY):
+    """Shows we have the key, without showing the key."""
+    return hmac.new(key.encode(), question.encode(), "sha256").hexdigest()
+
+
+def running_file():
+    """How a second start finds the first."""
+    return toolkit.data_dir() / "running.json"
+
+
+def address(port, key=KEY):
+    return f"http://localhost:{port}/#key={key}"
+
+
+def running():
+    """The port and key of a copy like this one that is already running, or None."""
+    now = toolkit.read_json(running_file()) or {}
+    port, key = now.get("port"), now.get("key")
+    if now.get("version") != VERSION or not isinstance(port, int) or not isinstance(key, str):
+        return None
+    # That copy may have stopped, and something else may have its port now.
+    question = secrets.token_hex(16)
     try:
-        about = json.loads(get("/api/about"))
-    except ValueError:
-        about = None
-    if isinstance(about, dict) and about.get("app") == "watch-face-builder":
-        return "same" if about.get("version") == VERSION else "older"
-    # The first version had no /api/about. It hands out this page without filling in the name.
-    return "older" if b"<title>{{name}}" in get("/") else "other"
+        link = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        link.request("GET", f"/api/about?prove={question}")
+        answer = json.loads(link.getresponse().read(1000))["proof"]
+        return (port, key) if secrets.compare_digest(answer.encode(), proof(question, key).encode()) else None
+    except (OSError, http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError, OverflowError):
+        return None
+
+
+def open_browser(url):
+    """Open our address without naming it: other accounts can see which programs we start, and with what."""
+    page = toolkit.data_dir() / "open.html"
+    toolkit.save(page, f'<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url={url}">'
+                       f'<title>{NAME}</title><a href="{url}">Open {NAME}</a>\n')
+    webbrowser.open(page.absolute().as_uri())
 
 
 class Server(ThreadingHTTPServer):
@@ -341,19 +362,27 @@ class Server6(Server):
 
 
 def listen(port):
-    """Take a port on both of localhost's addresses, so nothing else can answer for us."""
-    server = Server(("127.0.0.1", port), Handler)
-    try:
-        twin = Server6(("::1", server.server_address[1]), Handler)
-    except OSError as e:
-        if not taken(e):
-            return server  # no IPv6 here, so localhost can only mean 127.0.0.1
-        server.server_close()
-        if port:
-            raise
-        return listen(port)  # any free port will do: try the next
-    threading.Thread(target=twin.serve_forever, daemon=True).start()
-    return server
+    """Take a port on both of localhost's addresses, so nothing else can answer for us. 0 means any free one."""
+    # Chosen by us and given up on after a few tries, so that holding other ports can't steer us to a certain one.
+    choices = [port] if port else [49152 + secrets.randbelow(65536 - 49152) for _ in range(6)]
+    for choice in choices:
+        try:
+            server = Server(("127.0.0.1", choice), Handler)
+        except OSError as e:
+            if not taken(e) or choice == choices[-1]:
+                raise
+            continue
+        try:
+            twin = Server6(("::1", choice), Handler)
+        except OSError as e:
+            if not taken(e):
+                return server  # no IPv6 here, so localhost can only mean 127.0.0.1
+            server.server_close()
+            if choice == choices[-1]:
+                raise
+            continue
+        threading.Thread(target=twin.serve_forever, daemon=True).start()
+        return server
 
 
 def taken(error):
@@ -362,38 +391,39 @@ def taken(error):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, default=8280)
+    parser.add_argument("--port", type=int, default=0, help="a fixed port, for testing; not safe on a shared computer")
     parser.add_argument("--no-open", action="store_true")
     parser.add_argument("--app", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.app:
         args.port, args.no_open = 0, True
-    try:
-        url, key = f"http://localhost:{args.port}", f"/?key={toolkit.browser_key()}"
-    except OSError as e:
-        sys.exit(f"{NAME} keeps your designs in {toolkit.data_dir()}, and it can't write there: {e.strerror}.")
+    found = None if args.app else running()
+    if found and args.port in (0, found[0]):
+        print(f"{NAME} is already running:", address(*found))
+        if not args.no_open:
+            open_browser(address(*found))
+        sys.exit()
     try:
         server = listen(args.port)
     except OSError as e:
         if not taken(e):
             raise
-        found = neighbour(url)
-        if found == "other":
-            sys.exit(f"Another program is using port {args.port}. Try: --port {args.port + 1}")
-        if found == "older":
-            sys.exit("An older copy is still running. Stop it (Ctrl+C in its terminal), then run this again.")
-        print(f"{NAME} is already running:", url + key)
-        if not args.no_open:
-            webbrowser.open(url + key)
-        sys.exit()
-    url = f"http://localhost:{server.server_address[1]}{key}"
+        sys.exit(f"Another program is using port {args.port}. Leave out --port to use any free one." if args.port
+                 else "Too many ports are in use on this computer. Try again.")
+    port = server.server_address[1]
+    try:
+        with toolkit.only_one():  # find out now if we can't write there
+            if not args.app:
+                toolkit.save_json(running_file(), {"port": port, "key": KEY, "version": VERSION})
+    except OSError as e:
+        sys.exit(f"{NAME} keeps your designs in {toolkit.data_dir()}, and it can't write there: {e.strerror}.")
     toolkit.status()  # look for everything before the first page asks
-    print(f"{NAME} is running:", url, flush=True)
+    print(f"{NAME} is running:", address(port), flush=True)
     if args.app:
         # The app holds the other end of our input; it closes even if the app crashes.
         threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
     if not args.no_open:
-        webbrowser.open(url)
+        open_browser(address(port))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

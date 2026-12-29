@@ -7,10 +7,13 @@
 //   tool    { mode: "data" } | { mode: "arrange", selected, drag: null | {name, at, guides} }
 //   screen  raised | waking(left) | resting | low
 //             raised --wake.play--> waking --wake.tick (last)--> raised
-//   job     idle | building(action) | done(action, file?, replaced?) | failed(message) | removed(design) | left(design)
-//             the last two hold a design that would otherwise be lost, until the notice is closed
+//   job     idle | building(action) | done(action, file?) | failed(message)
 //             building is the only state that ignores a new job.start
 //   history past / design / future, with quick repeats of one edit merged
+//
+// Two more things are kept apart from `job`, so that no notice can hide another:
+//   lost    designs that are no longer open or in the list, newest first: [{ why: "removed" | "left" | "replaced", design }]
+//   trouble why saving isn't working, or null
 //
 // Which preset or saved face is open is worked out by source(), never stored.
 
@@ -19,6 +22,7 @@ import { clamp, movable, positionOf } from "./geometry.js";
 export const WAKE_FRAMES = 10;
 export const WAKE_FRAME_MS = 80;
 const HISTORY = 100;
+const LOST = 20;
 
 const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 const sorted = (v) => (v && typeof v === "object" && !Array.isArray(v)
@@ -59,42 +63,63 @@ export function usable(catalog, design) {
   }
 }
 
-/** The starting state, picking up what an earlier visit saved. */
-export function initial(catalog, saved) {
-  const design = saved?.design && usable(catalog, saved.design);
+/** The starting state, picking up what an earlier visit saved. `own` is the design this window had open before a reload. */
+export function initial(catalog, saved, own = null) {
+  const design = saved?.design && usable(catalog, saved.design), faces = sortFaces(catalog, saved?.saved);
+  // An open design we can't read would be written over, so it joins the faces.
+  if (saved?.design && !design && !Object.values(faces.hidden).some((d) => same(d, saved.design))) {
+    faces.hidden[freeName(String(saved.design.name ?? ""), (n) => namesIn(everyFace(faces), n).length)] = saved.design;
+  }
   return {
     watch: catalog.watches.some((w) => w.id === saved?.watch) ? saved.watch
       : (catalog.watches.find((w) => w.id === "fenix7x") ?? catalog.watches[0]).id,
-    design: design || structuredClone(catalog.presets.neon_chakra),
+    design: (own && usable(catalog, own)) || design || structuredClone(catalog.presets.neon_chakra),
     past: [], future: [], lastEdit: null, trying: null,
-    saved: openable(catalog, saved?.saved),
-    tool: { mode: "data" }, screen: { mode: "raised" }, job: { phase: "idle" },
+    ...faces,
+    tool: { mode: "data" }, screen: { mode: "raised" }, job: { phase: "idle" }, lost: [], trouble: null,
     palette: null, clock: saved?.clock ?? "12", values: "typical",
   };
 }
 
-/** The saved face that saving this one would replace, or null. Names that differ only in capitals are one app on a watch. */
-export function replaces(s, design) {
-  const name = Object.keys(s.saved).find((n) => n.toLowerCase() === design.name.toLowerCase());
-  return name !== undefined && !same(s.saved[name], design) ? s.saved[name] : null;
+/** Names that differ only in capitals are one app on a watch, so they count as the same. */
+const namesIn = (faces, name) => Object.keys(faces).filter((n) => n.toLowerCase() === name.toLowerCase());
+/** `name`, or `name 2` and so on: the first that isn't taken. */
+function freeName(name, taken) {
+  const base = name.trim() || "Untitled";
+  let free = base;
+  for (let n = 2; taken(free); n++) free = `${base.slice(0, 23 - String(n).length)} ${n}`;
+  return free;
 }
-/** The design under a name no other saved face has: "Night Run", then "Night Run 2". */
-function renamed(s, design) {
-  const base = design.name.trim() || "Untitled";
-  let d = { ...design, name: base };
-  for (let n = 2; replaces(s, d); n++) d = { ...design, name: `${base.slice(0, 23 - String(n).length)} ${n}` };
-  return d;
+/** Every face the file should have, including the ones this version can't open. */
+export const everyFace = (s) => ({ ...s.hidden, ...s.saved });
+
+/** Faces this version can't open, with any called `name` moved to another name. */
+function madeRoom(s, name) {
+  const hidden = { ...s.hidden };
+  for (const old of namesIn(hidden, name)) {
+    const face = hidden[old];
+    delete hidden[old];
+    hidden[freeName(old, (n) => namesIn({ ...hidden, ...s.saved, [name]: 1 }, n).length)] = face;
+  }
+  return hidden;
 }
 
 /** What to save: the open design, and only the faces that differ from `known`, what the file had when we last looked.
  *  Other windows share the file, so sending every face would undo what they did. */
-export function toSave({ watch, design, saved, clock }, known) {
-  const set = Object.fromEntries(Object.entries(saved).filter(([name, d]) => !known[name] || !same(d, known[name])));
-  return { watch, design, clock, set, remove: Object.keys(known).filter((name) => !(name in saved)) };
+export function toSave(s, known) {
+  const { watch, design, clock } = s, faces = everyFace(s);
+  const set = Object.fromEntries(Object.entries(faces).filter(([name, d]) => !Object.hasOwn(known, name) || !same(d, known[name])));
+  return { watch, design, clock, set, remove: Object.keys(known).filter((name) => !Object.hasOwn(faces, name)) };
 }
-/** The faces in a file that this version can open. The rest stay in the file, untouched. */
-export const openable = (catalog, faces) => Object.fromEntries(
-  Object.entries(faces ?? {}).map(([name, d]) => [name, usable(catalog, d)]).filter(([, d]) => d));
+/** A file's faces: `saved` can be opened, and `hidden`, perhaps from a newer version, are only kept. */
+export function sortFaces(catalog, faces) {
+  const saved = {}, hidden = {};
+  for (const [name, d] of Object.entries(faces ?? {})) {
+    const fine = usable(catalog, d);
+    if (fine) saved[name] = fine; else hidden[name] = d;
+  }
+  return { saved, hidden };
+}
 
 export const watchOf = (catalog, s) => catalog.watches.find((w) => w.id === s.watch);
 
@@ -136,6 +161,16 @@ export function inLayout(catalog, design, layout, trying = design) {
   return { ...design, layout, moves: {}, slots: Object.fromEntries(Object.keys(places).map((n) => [n, slots[n]])) };
 }
 
+const lose = (s, why, ...designs) => ({
+  ...s, lost: [...designs.map((design) => ({ why, design })), ...s.lost.filter((l) => !designs.some((d) => same(d, l.design)))].slice(0, LOST),
+});
+/** Forget lost designs that are back, by undo or from another window. */
+function found(s) {
+  const lost = s.lost.filter(({ why, design }) => !(why === "left" && same(design, s.design))
+    && !(Object.hasOwn(s.saved, design.name) && same(design, s.saved[design.name])));
+  return lost.length === s.lost.length ? s : { ...s, lost };
+}
+
 // A new design, remembered so it can be undone. Edits with the same tag in a
 // row (typing a name, nudging a part) undo together.
 function edit(s, design, tag = null, keep = {}) {
@@ -157,9 +192,9 @@ const arranging = (s) => s.tool.mode === "arrange";
 const on = {
   "design.open": (c, s, { design }) => {
     const tool = arranging(s) ? { mode: "arrange", selected: null, drag: null } : s.tool;
+    const next = { ...edit(s, structuredClone(design)), tool };
     // An edited design that isn't in the list would be lost, so offer to keep it.
-    const lost = !same(design, s.design) && !source(c, s) && s.job.phase !== "building";
-    return { ...edit(s, structuredClone(design)), tool, job: lost ? { phase: "left", design: s.design } : s.job };
+    return same(design, s.design) || source(c, s) ? next : lose(next, "left", s.design);
   },
   "design.rename": (c, s, { name }) => edit(s, { ...s.design, name }, "name"),
   "layout.set": (c, s, { layout }) => {
@@ -232,28 +267,35 @@ const on = {
   },
 
   "job.start": (c, s, { action }) => (s.job.phase === "building" ? s : { ...s, job: { phase: "building", action } }),
-  "job.done": (c, s, { file, replaced = null }) => {
+  "job.done": (c, s, { file }) => {
     if (s.job.phase !== "building") return s;
-    return { ...s, job: { phase: "done", action: s.job.action, file, ...(replaced && { replaced }) } };
+    return { ...s, job: { phase: "done", action: s.job.action, file } };
   },
   "job.fail": (c, s, { message, setup = false }) => ({ ...s, job: { phase: "failed", message, setup } }),
   "job.dismiss": (c, s) => (s.job.phase === "building" ? s : { ...s, job: { phase: "idle" } }),
 
-  "saved.sync": (c, s, { saved }) => (same(saved, s.saved) ? s : { ...s, saved }),
+  "saved.sync": (c, s, { saved, hidden }) => (same([saved, hidden].map(sorted), [s.saved, s.hidden].map(sorted)) ? s : { ...s, saved, hidden }),
   "saved.add": (c, s, { design }) => {
-    const { [replaces(s, design)?.name]: old, ...others } = s.saved;
-    return { ...s, saved: { ...(old && old.name !== design.name ? others : s.saved), [design.name]: structuredClone(design) } };
+    const names = namesIn(s.saved, design.name), replaced = names.map((n) => s.saved[n]).filter((d) => !same(d, design));
+    const saved = { ...s.saved, [design.name]: structuredClone(design) };
+    for (const n of names) if (n !== design.name) delete saved[n];
+    return lose({ ...s, hidden: madeRoom(s, design.name), saved }, "replaced", ...replaced);
   },
-  // Keep a design from a notice, beside any other face with its name.
+  // Keep a lost design, beside any other face with its name.
   "saved.keep": (c, s, { design }) => {
-    const kept = renamed(s, design), next = { ...s, saved: { ...s.saved, [kept.name]: structuredClone(kept) } };
-    return s.job.phase === "building" ? next : { ...next, job: { phase: "idle" } };
+    const taken = (name) => namesIn(s.hidden, name).length || namesIn(s.saved, name).some((n) => !same(s.saved[n], { ...design, name }));
+    const kept = { ...structuredClone(design), name: freeName(design.name, taken) };
+    return { ...s, saved: { ...s.saved, [kept.name]: kept }, lost: s.lost.filter((l) => !same(l.design, design)) };
   },
   "saved.remove": (c, s, { name }) => {
+    if (!Object.hasOwn(s.saved, name)) return s;
     const { [name]: gone, ...saved } = s.saved;
-    // Say what went, so it can be put back. A build in progress keeps its place.
-    return gone ? { ...s, saved, job: s.job.phase === "building" ? s.job : { phase: "removed", design: gone } } : s;
+    return lose({ ...s, saved }, "removed", gone);
   },
+  "lost.dismiss": (c, s) => (s.lost.length ? { ...s, lost: [] } : s),
+
+  "save.fail": (c, s, { message }) => (s.trouble === message ? s : { ...s, trouble: message }),
+  "save.done": (c, s) => (s.trouble === null ? s : { ...s, trouble: null }),
 };
 
 export const EVENTS = Object.keys(on);
@@ -262,5 +304,6 @@ export const EVENTS = Object.keys(on);
 export function update(catalog, state, event) {
   const handle = on[event.type];
   if (!handle) throw new Error(`Unknown event "${event.type}". Known: ${EVENTS.join(", ")}`);
-  return handle(catalog, state, event);
+  const next = handle(catalog, state, event);
+  return next.lost.length && (next.design !== state.design || next.saved !== state.saved) ? found(next) : next;
 }

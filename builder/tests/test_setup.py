@@ -6,6 +6,7 @@ import base64
 import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import stat
@@ -202,6 +203,14 @@ class Key(Computer):
         self.assertEqual(self.states()["key"], "broken")
         toolkit.make_key()
         self.assertEqual((toolkit.status()["key"]["state"], mine.read_bytes()), ("ok", b""))
+        # And when our own key works, that one is used again.
+        shutil.copy(self.data / toolkit.KEY_NAME, mine)
+        toolkit.choose("key", str(mine))
+        mine.unlink()
+        self.assertEqual(self.states()["key"], "broken")
+        before = (self.data / toolkit.KEY_NAME).read_bytes()
+        toolkit.make_key()
+        self.assertEqual((toolkit.status()["key"]["state"], (self.data / toolkit.KEY_NAME).read_bytes()), ("ok", before))
 
 
 class Requests(Computer):
@@ -210,16 +219,16 @@ class Requests(Computer):
     def setUp(self):
         super().setUp()
         toolkit.refresh()
-        self.cookie = f"{server.COOKIE}={toolkit.browser_key()}"
         self.http = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         self.port = self.http.server_address[1]
+        self.data.mkdir(parents=True, exist_ok=True)
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         self.addCleanup(self.http.server_close)
         self.addCleanup(self.http.shutdown)
 
     def ask(self, method, path, body=None, **headers):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
-        sent = {"Host": f"localhost:{self.port}", "Cookie": self.cookie, **{k.replace("_", "-"): v for k, v in headers.items()}}
+        sent = {"Host": f"localhost:{self.port}", "X-Key": server.KEY, **{k.replace("_", "-"): v for k, v in headers.items()}}
         connection.request(method, path, json.dumps(body) if body is not None else None, {k: v for k, v in sent.items() if v})
         answer = connection.getresponse()
         text = answer.read()
@@ -227,7 +236,7 @@ class Requests(Computer):
         return answer, text
 
     def post(self, path, body, **headers):
-        return self.ask("POST", path, body, **{"Content_Type": "application/json", "X_Token": server.TOKEN, **headers})
+        return self.ask("POST", path, body, **{"Content_Type": "application/json", **headers})
 
     def test_opens_setup_until_ready(self):
         self.assertEqual(self.ask("GET", "/")[0].getheader("Location"), "/setup")
@@ -237,25 +246,80 @@ class Requests(Computer):
 
     def test_refuses_other_websites(self):
         body = dict(item="java", path=str(self.java))
-        for headers in (dict(X_Token=""), dict(X_Token="guess"), dict(Host="evil.example"), dict(Host=f"evil.example:{self.port}"),
+        for headers in (dict(X_Key=""), dict(X_Key="guess"), dict(Host="evil.example"), dict(Host=f"evil.example:{self.port}"),
                         dict(Origin="https://evil.example"), dict(Origin="null"), dict(Content_Type="text/plain"),
-                        dict(Cookie=""), dict(Cookie=f"{server.COOKIE}=guess"), dict(Sec_Fetch_Site="cross-site")):
+                        dict(Sec_Fetch_Site="cross-site")):
             self.assertEqual(self.post("/api/setup", body, **headers)[0].status, 403, headers)
         self.assertEqual(self.ask("GET", "/setup", Host="evil.example")[0].status, 403)
         self.assertEqual(self.ask("GET", "/setup", Origin="https://evil.example")[0].status, 403)
         self.assertEqual(self.ask("GET", "/icon.png", Sec_Fetch_Site="cross-site", Sec_Fetch_Mode="no-cors")[0].status, 403)
         self.assertEqual(toolkit.settings(), {})
 
-    def test_only_answers_browsers_with_the_key(self):
-        for path in ("/", "/setup", "/api/state", "/api/catalog", "/api/setup", "/icon.png", "/?key=guess", "/?key="):
-            self.assertEqual(self.ask("GET", path, Cookie="")[0].status, 403, path)
-        self.assertEqual(self.ask("GET", "/api/about", Cookie="")[0].status, 200)
-        answer, _ = self.ask("GET", f"/?key={toolkit.browser_key()}", Cookie="")
-        self.assertEqual((answer.status, answer.getheader("Location")), (302, "/"))
-        self.assertIn("HttpOnly", answer.getheader("Set-Cookie"))
-        self.assertEqual(self.ask("GET", "/setup", Cookie=answer.getheader("Set-Cookie").split(";")[0])[0].status, 200)
+    def test_the_key_opens_everything_and_nothing_gives_it_away(self):
+        self.install()
+        for path in ("/api/state", "/api/catalog", "/api/setup", "/api/nothing"):
+            for wrong in ("", "guess", server.KEY[:-1]):
+                self.assertEqual(self.ask("GET", path, X_Key=wrong)[0].status, 403, path)
+            self.assertEqual(self.ask("GET", f"{path}?key={server.KEY}", X_Key="")[0].status, 403, path)
+        self.assertEqual(self.ask("GET", "/api/catalog")[0].status, 200)
+        for path in ("/", "/setup", "/icon.png", "/api/about", "/api/about?prove=x", *server.FILES):
+            answer, text = self.ask("GET", path, X_Key="")
+            self.assertEqual(answer.status, 200, path)
+            self.assertNotIn(server.KEY, text.decode("latin-1") + str(answer.getheaders()), path)
+            self.assertIsNone(answer.getheader("Set-Cookie"))
+
+    def test_the_browser_is_not_given_the_key_as_an_argument(self):
+        with mock.patch("webbrowser.open") as opened:
+            server.open_browser(server.address(self.port))
+        (said,), _ = opened.call_args
+        page = self.data / "open.html"
+        self.assertEqual(said, page.absolute().as_uri())
+        self.assertNotIn(server.KEY, said)
+        self.assertIn(f"url=http://localhost:{self.port}/#key={server.KEY}", page.read_text())
         if toolkit.SYSTEM != "windows":
-            self.assertEqual(stat.S_IMODE((self.data / "browser_key").stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(page.stat().st_mode), 0o600)
+
+    def test_a_second_start_finds_only_our_own_server(self):
+        def note(**changes):
+            toolkit.save_json(server.running_file(), {"port": self.port, "key": server.KEY, "version": server.VERSION, **changes})
+            return server.running()
+        self.assertIsNone(server.running())
+        self.assertEqual(note(), (self.port, server.KEY))
+        asked = []
+
+        class Pretender(server.Handler):
+            def do_GET(self):
+                asked.append(self.path + str(self.headers))
+                self.reply(200, answer)
+        fake = ThreadingHTTPServer(("127.0.0.1", 0), Pretender)
+        threading.Thread(target=fake.serve_forever, daemon=True).start()
+        self.addCleanup(fake.server_close)
+        self.addCleanup(fake.shutdown)
+        for answer in ({"proof": server.proof("old")}, {"proof": ""}, {"proof": None}, {}, [], None, "x"):
+            self.assertIsNone(note(port=fake.server_address[1]), answer)
+        self.assertEqual(len(asked), 7)
+        self.assertNotIn(server.KEY, "".join(asked))
+        for changes in (dict(key="another"), dict(key=5), dict(version="before"), dict(port=1), dict(port="80"), dict(port=99999999), dict(port=None)):
+            self.assertIsNone(note(**changes), changes)
+        server.running_file().write_text("{ damaged")
+        self.assertIsNone(server.running())
+
+    def test_starting_twice_leads_to_the_same_copy(self):
+        command = [sys.executable, server.__file__, "--no-open"]
+        first = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        try:
+            says = first.stdout.readline().split(": ", 1)
+            again = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=60).stdout.split(": ", 1)
+            self.assertEqual((again[0].split(" is ")[1], again[1]), ("already running", says[1]))
+            port = int(re.search(r":(\d+)/", says[1])[1])
+            busy = subprocess.run([*command, "--port", str(self.port)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertIn(f"Another program is using port {self.port}", busy.stderr)
+        finally:
+            first.terminate()
+            first.wait(10)
+            first.stdout.close()
+        self.assertIsNone(server.running(), "a copy that has stopped is not running")
+        self.assertNotEqual(port, self.port)
 
     def test_a_missing_sdk_is_what_an_export_complains_about(self):
         self.install()
@@ -271,17 +335,6 @@ class Requests(Computer):
         self.assertEqual(answer.status, 500)
         self.assertIn("can't be written to", json.loads(text)["error"])
 
-    def test_other_programs_cookies_do_not_lock_anyone_out(self):
-        for others in ('a={"b": 1}; ', "odd[1]=x; ", "=; ;; ", 'q="open; '):
-            self.assertEqual(self.ask("GET", "/setup", Cookie=others + self.cookie)[0].status, 200, others)
-
-    def test_a_key_cut_short_is_replaced(self):
-        for text in ("", "abc"):
-            (self.data / "browser_key").write_text(text)
-            toolkit._browser_key.cache_clear()
-            self.assertGreaterEqual(len(toolkit.browser_key()), 32)
-            self.assertEqual(self.ask("GET", f"/?key={text}", Cookie="")[0].status, 403)
-
     def test_a_designs_file_of_the_wrong_shape_is_kept(self):
         (self.data / "faces.json").write_text('{"saved": ["Precious"]}')
         self.assertIn("damaged", json.loads(self.ask("GET", "/api/state")[1]))
@@ -292,7 +345,7 @@ class Requests(Computer):
     def test_looking_changes_nothing(self):
         for path in ("/api/setup/key", "/api/setup/check", "/api/setup/test", "/api/export"):
             self.assertEqual(self.ask("GET", path)[0].status, 404, path)
-        self.assertEqual({p.name for p in self.data.iterdir()}, {"browser_key", "lock"})
+        self.assertEqual([*self.data.iterdir()], [])
 
     def test_setup_from_start_to_finish(self):
         self.install(java=False, key=False)
@@ -332,11 +385,33 @@ class Requests(Computer):
         self.assertEqual(self.save(B={})[0].status, 200)
         self.assertEqual({*self.saved()}, {"Half", "Zoë", "B"})
         self.assertEqual([*self.data.glob("*.tmp")], [])
-        for raw in (b'{"design": {"a": NaN}, "set": {}, "remove": []}', b'{"design":' + b'{"a":' * 90000):
+        for raw in (b'{"design": {"a": NaN}, "set": {}, "remove": []}', b'{"design": {"a": 1e999}, "set": {}, "remove": []}', b'{"design":' + b'{"a":' * 90000):
             connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
-            connection.request("POST", "/api/state", raw, {"Host": f"localhost:{self.port}", "Cookie": self.cookie,
-                                                          "X-Token": server.TOKEN, "Content-Type": "application/json"})
+            connection.request("POST", "/api/state", raw, {"Host": f"localhost:{self.port}", "X-Key": server.KEY, "Content-Type": "application/json"})
             self.assertEqual(connection.getresponse().status, 400)
+
+    def test_a_taken_port_is_skipped_but_not_for_ever(self):
+        busy = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(busy.close)
+        held = busy.getsockname()[1]
+        with mock.patch("secrets.randbelow", side_effect=[held - 49152] * 2 + [n for n in range(1, 60)]):
+            found = server.listen(0)
+        self.addCleanup(found.server_close)
+        self.assertNotEqual(found.server_address[1], held)
+        with mock.patch("secrets.randbelow", return_value=held - 49152), self.assertRaises(OSError):
+            server.listen(0)
+
+    def test_a_new_file_has_a_new_id(self):
+        first = json.loads(self.save(A={})[1])["id"]
+        self.assertEqual(json.loads(self.save(B={})[1])["id"], first)
+        (self.data / "faces.json").unlink()
+        self.assertNotEqual(json.loads(self.save(C={})[1])["id"], first)
+
+    def test_files_set_aside_never_replace_each_other(self):
+        for n in range(4):
+            (self.data / "faces.json").write_text(f"damaged {n}")
+            self.save(A={})
+        self.assertEqual({p.read_text() for p in self.data.glob("faces-damaged-*.json")}, {f"damaged {n}" for n in range(4)})
 
     def test_nothing_else_can_answer_for_localhost(self):
         ours = server.listen(0)

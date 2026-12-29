@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{name}}</title>
-<meta name="token" content="{{token}}">
 <link rel="preload" href="/fonts/semibold.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="/style.css">
 <link rel="icon" href="/icon.png">
@@ -26,7 +25,11 @@
   <button type="button" id="export" class="button primary">Export</button>
 </header>
 
-<div id="notice" class="notice" role="status" hidden></div>
+<div class="notices" role="status">
+  <div id="trouble" class="notice failed" hidden></div>
+  <div id="notice" class="notice" hidden></div>
+  <div id="lost" class="notice" hidden></div>
+</div>
 
 <main>
   <nav class="library" aria-label="Faces">
