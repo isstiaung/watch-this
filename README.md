@@ -7,7 +7,7 @@ Pick a layout, choose what each spot shows, drag things around, change the colou
 - **Show what you need:** heart rate, steps, sleep, Body Battery, weather, sunrise, a second time zone, a countdown and more, as far as your watch can measure it.
 - **Make it react:** turn the frame red when stress is high, the steps green at your goal, or the whole face dim after ten at night.
 - **Make it yours:** four digit styles, any colour your watch can show, and your own picture or logo behind it all.
-- **Describe it instead:** let Claude, ChatGPT or another AI app design it with you.
+- **With or without AI:** design it all by hand, privately, on your own computer. Or connect Claude, ChatGPT or another AI app and describe what you want.
 
 It makes faces for 117 round Garmin watches. All of them compile, and I've looked at a good few in Garmin's simulator. The ones I've worn are Neon Chakra and Cockpit, on a fēnix 7X. If one looks wrong on your watch, please open an issue.
 
@@ -81,6 +81,8 @@ Exporting also adds the face to "Your faces", so you can open it again later.
 "Sleep" is your sleep score. When your watch doesn't offer one, it's the Body Battery you gained overnight.
 
 ## Design it with AI
+
+This is optional. Everything works without it, and then nothing you design leaves your computer unless you share it or upload it to Garmin. If you connect an AI app, that app sees the face you have open.
 
 Press **Use AI**. For the Claude app it gives you a small file to open. For ChatGPT, Claude Code, Codex, Gemini CLI and others, it shows what to paste. Then ask for what you want: "In Watch This, make me a calm green face for running."
 
