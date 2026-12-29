@@ -2,7 +2,7 @@ Design a watch face for your Garmin, then put it on your wrist. Everything runs 
 
 **New in 0.2.0**
 
-- **Install without a cable,** through Garmin's store, where only you can see the face.
+- **Install without a cable,** through Garmin's store, as a beta app that only you can see.
 - **Faces that react:** change colour with stress, heart rate, steps or the time, or dim at night.
 - **More to show:** weather, chance of rain, wind, sunrise and sunset, a second time zone and a countdown.
 - **Your own picture or logo** on the dial, and four digit styles.
