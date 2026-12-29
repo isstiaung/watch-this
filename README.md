@@ -82,7 +82,7 @@ Exporting also adds the face to "Your faces", so you can open it again later.
 
 ## Design it with AI
 
-This is optional. Everything works without it, and then nothing you design leaves your computer unless you share it or upload it to Garmin. If you connect an AI app, that app sees the face you have open.
+This is optional. Everything works without it, and then nothing you design leaves your computer unless you share it or upload it to Garmin. If you connect an AI app, it can see the face you have open, including your own picture, and the names of your saved faces, which it can open and save over. What it sees usually goes to the company behind that app.
 
 Press **Use AI**. For the Claude app it gives you a small file to open. For ChatGPT, Claude Code, Codex, Gemini CLI and others, it shows what to paste. Then ask for what you want: "In Watch This, make me a calm green face for running."
 
