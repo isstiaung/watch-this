@@ -21,7 +21,7 @@ So far this has only been used on a Mac.
 python3 -m venv tools/.venv
 tools/.venv/bin/pip install pillow
 
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -outform DER -out developer_key.der
+openssl genrsa 4096 | openssl pkcs8 -topk8 -nocrypt -outform DER -out developer_key.der
 
 tools/.venv/bin/python builder/server.py
 ```
