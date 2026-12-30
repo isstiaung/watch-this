@@ -760,14 +760,16 @@ const code = (text) => {
   } }), box = el("div", { className: "code" }, el("pre", { tabIndex: 0, textContent: text }), copy);
   return box;
 };
-const TRY = "Then ask it for something: \u201cIn Watch This, make me a calm green face for running.\u201d";
+const TRY = "Then ask it for something: \u201cUse the Watch This tools to make me a calm green face for running.\u201d";
 function renderConnect() {
   for (const b of document.querySelectorAll("[data-app]")) b.ariaPressed = String(b.dataset.app === state.ai);
   $("ai-status").textContent = state.agent.name ? `${state.agent.name} is connected.` : "Keep this window open while you use it. Websites and phone apps can\u2019t reach it.";
   const { command, args, config, lines, moved } = toPaste, steps = moved ? ["Your Mac is running Watch This from a temporary place. Move it to Applications and open it again first."] : {
     claude: () => [["Get the file for Claude. It goes to your downloads.", el("button", { type: "button", className: "button", textContent: "Get the file", onclick: async () => save(await (await get("/api/agent/claude")).blob(), "Watch This.mcpb") })],
       "Open that file. Claude asks if you want to add Watch This: choose Install. If Claude doesn\u2019t open, drag the file into its window.", TRY],
-    chatgpt: () => ["In the ChatGPT app, open Settings, then MCP servers, and choose Add server.", ["Choose STDIO and name it watch-this. This is the command:", code(command)], ["These are its arguments, in this order:", ...args.map(code)], "Save, and let it restart.", TRY],
+    chatgpt: () => ["In the ChatGPT app, open Settings, then Plugins, then MCPs, and add an MCP server. In some versions it\u2019s under Settings, then MCP servers.", ["Name it watch_this and choose STDIO. This is the command to launch:", code(command)], ["These are its arguments. Give each its own box, in this order:", ...args.map(code)],
+      // Asked in other words, ChatGPT tried to click its way around the window instead of using the tools.
+      "Choose Save, then Restart.", ["Start a new chat and paste this:", code("Use the watch_this tools, not Computer Use, to make me a calm green face for running.")], "If ChatGPT asks to control your screen or take screenshots, say no. Watch This doesn\u2019t need it."],
     terminal: () => [["For Claude Code, Codex or Gemini CLI, run its line in a terminal:", code(lines.claude), code(lines.codex), code(lines.gemini), "For any other app, add this to its MCP settings:", code(config)], TRY],
   }[state.ai]();
   $("ai-steps").replaceChildren(...steps.map((step) => el("li", {}, ...[step].flat())));

@@ -86,13 +86,13 @@ Exporting also adds the face to "Your faces", so you can open it again later.
 
 This is optional. Everything works without it, and then nothing you design leaves your computer unless you share it or upload it to Garmin. If you connect an AI app, it can see the face you have open, including your own picture, and the names of your saved faces, which it can open and save over. What it sees usually goes to the company behind that app.
 
-Press **Use AI**. For the Claude app it gives you a small file to open. For ChatGPT, Claude Code, Codex, Gemini CLI and others, it shows what to paste. Then ask for what you want: "In Watch This, make me a calm green face for running."
+Press **Use AI**. For the Claude app it gives you a small file to open. For ChatGPT, Claude Code, Codex, Gemini CLI and others, it shows what to paste. Then ask for what you want: "Use the Watch This tools to make me a calm green face for running." It never needs to control your screen, so if your AI app asks for that, say no.
 
 The AI app changes the face you have open, so you see each change as it happens and can undo it. It uses the account you already have, and Watch This never sees your password or an API key. It can look at the open face, change it, save it and open another. It can't export, and it can't reach your watch or its data.
 
 It has to be an app on the same computer. A chat in the browser or on a phone can't reach Watch This.
 
-I've used it with the Claude app on a Mac. The steps for the others come from their own instructions, and I haven't tried them. If one doesn't match what you see, please [open an issue](../../issues/new).
+I've used it with the Claude and ChatGPT apps on a Mac. The steps for the others come from their own instructions, and I haven't tried them. If one doesn't match what you see, please [open an issue](../../issues/new).
 
 ## Working on it
 

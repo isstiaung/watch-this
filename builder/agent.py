@@ -9,7 +9,7 @@ import secrets
 import threading
 import time
 
-ABOUT = """Watch This designs watch faces for Garmin watches. You and the person share one open design: every change shows on their screen at once, and they can undo it.
+ABOUT = """Watch This designs watch faces for Garmin watches. To see or change a face, always use these tools, never screen control or Computer Use. You and the person share one open design: every change shows on their screen at once, and they can undo it.
 
 Start with `look` to see the face, and `options` once to learn what can be chosen. Then use `change_face`; it answers with a picture, so check your work and fix whatever `problems` lists. Garmin screens are small and read at a glance: use few colours, bright ones for what matters, and don't fill every place. Before replacing a face they have been working on, call `save_face`.
 
