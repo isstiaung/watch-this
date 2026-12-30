@@ -2,6 +2,8 @@
 
 Design a watch face for your Garmin, then put it on your wrist.
 
+https://github.com/user-attachments/assets/045b1042-7b51-4178-80d3-2dc1066bd588
+
 Pick a layout, choose what each spot shows, drag things around, change the colours, and export a file your watch can run. It comes with eleven faces to start from, and everything runs on your own computer.
 
 - **Show what you need:** heart rate, steps, sleep, Body Battery, weather, sunrise, a second time zone, a countdown and more, as far as your watch can measure it.
